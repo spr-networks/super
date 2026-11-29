@@ -207,6 +207,11 @@ const DNSBlocklist = ({ config, ...props }) => {
       Category: 'malware'
     },
     {
+      Info: 'NetAPI phishing and scam domains, updated daily',
+      URI: 'https://netapi.com/api2/netapi-compromised-domains-short.txt',
+      Category: 'malware'
+    },
+    {
       Info: 'BlockList Project Pornography List',
       URI: 'https://raw.githubusercontent.com/blocklistproject/Lists/master/porn.txt',
       Category: 'adult'
@@ -225,10 +230,6 @@ const DNSBlocklist = ({ config, ...props }) => {
       Info: 'BlockList Project Tracker List for sites that track and gather visitor information',
       URI: 'https://raw.githubusercontent.com/blocklistproject/Lists/master/tracking.txt',
       Category: 'ads'
-    },
-    {
-      Info: 'BlockList Project Everything list',
-      URI: 'https://raw.githubusercontent.com/blocklistproject/Lists/master/everything.txt'
     }
   ]
 
