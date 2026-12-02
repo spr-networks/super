@@ -69,7 +69,7 @@
         })) {
           # MediaTek firmware, at installer/raspbian/scripts/pi-target-install.sh's commits
           mt76 = { owner = "openwrt"; repo = "mt76"; rev = "65bbd4c394a9d51f1ca5a0531166c22ff07d4e56"; };
-          mt76-mt7996 = { owner = "openwrt"; repo = "mt76"; rev = "018f60316d4dd6b4e741874eda40e2dfaa29df3b"; };
+          mt76-mt7996 = { owner = "openwrt"; repo = "mt76"; rev = "f349872e5149e6de5e33b7a524be966b323d84d6"; };
         };
 
         # ================================================================

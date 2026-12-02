@@ -39,6 +39,16 @@ table inet cve2026_98432 {
   }
 }
 
+# CVE-2026-139281 hardening: conntrack's IPv6 reassembly truncates the
+# offset of a fragment header that follows long extension headers. Drop IPv6
+# that starts with any other extension header, before defrag (priority -400)
+table inet cve2026_139281 {
+  chain prerouting {
+    type filter hook prerouting priority -450; policy accept;
+    ip6 nexthdr != { tcp, udp, ipv6-icmp, ipv6-frag } counter drop
+  }
+}
+
 table inet filter {
   # this set contains uplink interfaces wired or wireless even
   # dynamically updated for multi-wan
