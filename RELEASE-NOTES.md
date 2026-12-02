@@ -4,7 +4,7 @@
 **Fixes**
 - Kernel fix for CVE-2026-139281. Bump Kernel and drop ipv6 conntrack in firewall services rules
 - Note: Forwarding rules do not use ipv6, but firewall services did have ipv6 conntrack
-- Update nft to drop ipv6 fragments for services as a fix
+- Update nft to drop extension headers ahead with ipv6 fragments
 
 ## v1.3.5
 **Improvements**
