@@ -131,5 +131,5 @@ mt76() {
   rm -rf "$DEST/$1/.git"
 }
 mt76 mt76 65bbd4c394a9d51f1ca5a0531166c22ff07d4e56
-mt76 mt76-mt7996 018f60316d4dd6b4e741874eda40e2dfaa29df3b
+mt76 mt76-mt7996 f349872e5149e6de5e33b7a524be966b323d84d6
 echo "  mt76 firmware" >&2

@@ -80,7 +80,7 @@ cp -R /root/mt76/firmware/. /lib/firmware/mediatek/
 # master SHA (not master tip) so builds stay reproducible and can't break
 # unexpectedly when upstream pushes incompatible firmware.
 # https://github.com/openwrt/mt76/tree/master/firmware/mt7996
-MT7996_SHA=018f60316d4dd6b4e741874eda40e2dfaa29df3b
+MT7996_SHA=f349872e5149e6de5e33b7a524be966b323d84d6
 git fetch --depth 1 origin $MT7996_SHA
 git checkout $MT7996_SHA -- firmware/mt7996
 mkdir -p /lib/firmware/mediatek/mt7996

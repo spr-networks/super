@@ -9,7 +9,7 @@
   "go": "sha256-/WPog7ovK/ypPBZGsx6+9j4rHk0rMXyXidl2po2B828=",
   "src": {
     "mt76": "sha256-YuKdjBCiGV4ptTSqEmTaMd92ajIuGbHHDFPJIn2FS88=",
-    "mt76-mt7996": "sha256-s8SGL+xot9ck1RJkTOdg0Odt+w+Z9FTeFRqsfDfqB6Q="
+    "mt76-mt7996": "sha256-DFz1nRZfeNMMKuhumRlfqftM1AAjv9BSb6r5Ijc785k="
   },
   "vendorHash": {
     "spr-superd": "sha256-04LtxwKmi+xZOF+n9eyUunlOFLabLEWTpsSqoAu5Gc8="
