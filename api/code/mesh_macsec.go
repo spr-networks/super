@@ -355,11 +355,12 @@ func fetchMeshMACsecStatus() (MeshMACsecState, error) {
 
 func loadMeshMACsecState() {
 	data, err := os.ReadFile(MeshMACsecStateFile)
-	if err != nil {
+	if errors.Is(err, os.ErrNotExist) {
 		return
 	}
 	state := MeshMACsecState{}
-	if json.Unmarshal(data, &state) != nil {
+	if err != nil || json.Unmarshal(data, &state) != nil {
+		updateMeshMACsecState(MeshMACsecState{Role: "main", Strict: true, Links: []MeshMACsecLink{}})
 		return
 	}
 	updateMeshMACsecState(sanitizeMeshMACsecState(state))
@@ -374,7 +375,7 @@ func updateMeshMACsecState(next MeshMACsecState) {
 	}
 	gMeshMACsec = next
 	if data, err := json.Marshal(next); err == nil {
-		if err := os.WriteFile(MeshMACsecStateFile, data, 0600); err != nil {
+		if err := writeFileAtomic(MeshMACsecStateFile, data, 0600); err != nil {
 			log.Println("mesh macsec: failed to persist state", err)
 		}
 	}
