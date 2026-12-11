@@ -533,7 +533,7 @@ func handleDHCPResult(MAC string, IP string, Router string, Name string, Iface s
 		newDevice.RecentIP = IP
 		newDevice.Groups = []string{}
 		newDevice.DeviceTags = []string{}
-		newDevice.DHCPFirstTime = time.Now().String()
+		newDevice.DHCPFirstTime = time.Now().Round(0).String()
 		newDevice.DHCPLastTime = newDevice.DHCPFirstTime
 		newDevice.DHCPLastInterface = Iface
 
@@ -553,7 +553,7 @@ func handleDHCPResult(MAC string, IP string, Router string, Name string, Iface s
 			devices[MAC] = val
 		}
 		//udpate last DHCP Time
-		val.DHCPLastTime = time.Now().String()
+		val.DHCPLastTime = time.Now().Round(0).String()
 		val.DHCPLastInterface = Iface
 		devices[MAC] = val
 	}

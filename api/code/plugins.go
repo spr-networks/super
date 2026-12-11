@@ -2377,15 +2377,22 @@ func deauthConnectedStation(MAC string) {
 	devices := getDevicesJson()
 	device, exists := devices[MAC]
 	if exists {
-		established_route_device := getRouteInterface(device.RecentIP)
-		if isAPVlan(established_route_device) {
-			//okay, now we want to send a deauth command to this AP
-			parts := strings.Split(established_route_device, ".")
-			if len(parts) == 2 {
-				iface := parts[0]
-				RunHostapdCommandArray(iface, []string{"disassociate", MAC})
-				RunHostapdCommandArray(iface, []string{"deauthenticate", MAC})
-			}
+		deauthStationAtIP(MAC, device.RecentIP)
+	}
+}
+
+func deauthStationAtIP(MAC string, ip string) {
+	if ip == "" {
+		return
+	}
+	established_route_device := getRouteInterface(ip)
+	if isAPVlan(established_route_device) {
+		//okay, now we want to send a deauth command to this AP
+		parts := strings.Split(established_route_device, ".")
+		if len(parts) == 2 {
+			iface := parts[0]
+			RunHostapdCommandArray(iface, []string{"disassociate", MAC})
+			RunHostapdCommandArray(iface, []string{"deauthenticate", MAC})
 		}
 	}
 }

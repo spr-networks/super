@@ -1357,10 +1357,18 @@ func handleExpirations(val *DeviceEntry, req *DeviceEntry) {
 
 }
 
+func parseDeviceTime(value string) (time.Time, error) {
+	if idx := strings.Index(value, " m="); idx != -1 {
+		value = value[:idx]
+	}
+	return time.Parse("2006-01-02 15:04:05.999999999 -0700 MST", value)
+}
+
 func checkDeviceExpiries(devices map[string]DeviceEntry, groups []GroupEntry) {
 	curtime := time.Now().Unix()
 	todelete := []string{}
 	updates := make(map[string]DeviceEntry)
+	deauth := map[string]string{}
 
 	doUpdate := false
 	for k, entry := range devices {
@@ -1381,21 +1389,15 @@ func checkDeviceExpiries(devices map[string]DeviceEntry, groups []GroupEntry) {
 					}
 				}
 				if entry.MAC != "" {
-					//deauth the station
-					deauthConnectedStation(entry.MAC)
+					deauth[entry.MAC] = entry.RecentIP
 				}
 			}
 		}
 
 		if entry.DeviceDisabled == false && slices.Contains(entry.DeviceTags, "guest") {
 			//if a device has the guest tag, check if RecentDHCP > 30 days, if so, then delete it.
-			lastTime, err := time.Parse("2006-01-02 15:04:05.999999999 -0700 MST", entry.DHCPLastTime)
-			if err != nil {
-				// Handle error
-				return
-			}
-
-			if time.Since(lastTime) > 30*24*time.Hour {
+			lastTime, err := parseDeviceTime(entry.DHCPLastTime)
+			if err == nil && time.Since(lastTime) > 30*24*time.Hour {
 				entry.DeviceDisabled = true
 				doUpdate = true
 				updated = true
@@ -1421,6 +1423,9 @@ func checkDeviceExpiries(devices map[string]DeviceEntry, groups []GroupEntry) {
 		saveDevicesJson(devices)
 	}
 
+	for mac, ip := range deauth {
+		deauthStationAtIP(mac, ip)
+	}
 }
 
 var (
@@ -2817,7 +2822,7 @@ func reportPSKAuthSuccess(w http.ResponseWriter, r *http.Request) {
 		}
 	} else if guest_wifi && pska.Router != "" {
 		if _, known := devices[pska.MAC]; !known {
-			now := time.Now().String()
+			now := time.Now().Round(0).String()
 			devices[pska.MAC] = DeviceEntry{
 				MAC:           pska.MAC,
 				Groups:        []string{},

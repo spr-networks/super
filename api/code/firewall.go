@@ -3322,8 +3322,7 @@ func updateAddr(Router string, Ifname string) {
 	exec.Command("ip", "addr", "add", Router+"/30", "dev", Ifname).Run()
 }
 
-func establishDevice(devices map[string]DeviceEntry, groups []GroupEntry,
-	entry DeviceEntry, new_iface, established_route_device, routeIP, router string) {
+func establishDevice(entry DeviceEntry, new_iface, established_route_device, routeIP, router string) {
 
 	// too noisy
 	//log.Println("flushing route and vmaps ", entry.MAC, entry.RecentIP, "`", established_route_device, "`", new_iface)
@@ -3372,18 +3371,33 @@ func establishDevice(devices map[string]DeviceEntry, groups []GroupEntry,
 		return
 	}
 
-	//add this MAC and IP to the ethernet filter. wg will be a no-op
-	addVerdictMac(entry.RecentIP, entry.MAC, new_iface, "ethernet_filter", "return")
-
 	Groupsmtx.Lock()
 	defer Groupsmtx.Unlock()
 	Devicesmtx.Lock()
 	defer Devicesmtx.Unlock()
 
-	populateVmapEntries(devices, groups, entry.RecentIP, entry.MAC, new_iface, entry.WGPubKey, entry.DNSCustom)
+	devices := getDevicesJson()
+	groups := getGroupsJson()
+
+	key := entry.MAC
+	if key == "" {
+		key = entry.WGPubKey
+	}
+	current, exists := devices[key]
+	if key == "" || !exists || current.RecentIP != entry.RecentIP {
+		return
+	}
+	if slices.Contains(current.Policies, "disabled") || slices.Contains(current.Policies, "quarantine") || current.DeviceDisabled {
+		return
+	}
+
+	//add this MAC and IP to the ethernet filter. wg will be a no-op
+	addVerdictMac(current.RecentIP, current.MAC, new_iface, "ethernet_filter", "return")
+
+	populateVmapEntries(devices, groups, current.RecentIP, current.MAC, new_iface, current.WGPubKey, current.DNSCustom)
 
 	//apply the tags
-	applyEndpointRules(entry)
+	applyEndpointRules(current)
 }
 
 var gPreviousVpnPeers = []string{}
@@ -3690,7 +3704,7 @@ func dynamicRouteLoop() {
 
 				routeIPString := routeIP + "/30"
 
-				establishDevice(devices, groups, entry, new_iface, established_route_device, routeIPString, routerIP)
+				establishDevice(entry, new_iface, established_route_device, routeIPString, routerIP)
 			}
 
 			//all devices processed, now update the iface mapping
