@@ -102,6 +102,10 @@ let gRequestObserver = null
 export const setApiRequestObserver = (fn) => {
   gRequestObserver = typeof fn === 'function' ? fn : null
 }
+let gResponseRecorder = null
+export const setApiResponseRecorder = (fn) => {
+  gResponseRecorder = typeof fn === 'function' ? fn : null
+}
 //tbd need to sync to mesh
 let gJWTOTPHeader = null
 
@@ -261,17 +265,21 @@ class API {
 
   fetchObserved(method, _url, url, opts) {
     const observer = gRequestObserver
-    if (!observer) return fetch(_url, opts)
+    const recorder = gResponseRecorder
+    if (!observer && !recorder) return fetch(_url, opts)
     const started = Date.now()
     const path = `${this.baseURL}${url}`.replace(/\/\/+/g, '/').split('?')[0]
-    const report = (extra) => {
+    const report = (extra, response) => {
       try {
-        observer({ method, path, ms: Date.now() - started, ...extra })
+        if (observer) observer({ method, path, ms: Date.now() - started, ...extra })
+      } catch (e) {}
+      try {
+        if (recorder) recorder({ method, url: _url, base: this.getApiURL(), body: opts.body, response, ...extra })
       } catch (e) {}
     }
     return fetch(_url, opts).then(
       (response) => {
-        report({ status: response.status })
+        report({ status: response.status }, recorder ? response.clone() : undefined)
         return response
       },
       (error) => {

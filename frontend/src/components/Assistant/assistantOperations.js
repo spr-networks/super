@@ -34,7 +34,7 @@ const canonical = (value) => Array.isArray(value) ? value.map(canonical)
   : value && typeof value === 'object' ? Object.fromEntries(Object.keys(value).sort().map((key) => [key, canonical(value[key])])) : value
 const equal = (a, b) => JSON.stringify(canonical(a)) === JSON.stringify(canonical(b))
 const router = () => typeof getApiURL === 'function' ? getApiURL() : null
-const secretKey = /^(?:password|guest_?password|passwd|psk|pskentry|passphrase|token|login_?token|access_?token|refresh_?token|private_?key|preshared_?key|secret|client_?secret|api_?key|authorization|authdata|credential|credentials|tls_?key|otp|code)$/i
+export const secretKey = /^(?:password|guest_?password|passwd|psk|pskentry|passphrase|token|login_?token|access_?token|refresh_?token|private_?key|preshared_?key|secret|client_?secret|api_?key|authorization|authdata|credential|credentials|tls_?key|otp|code)$/i
 
 export const redactOperationData = (value, depth = 0) => {
   if (depth > 20) return '[nested data omitted]'

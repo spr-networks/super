@@ -13,6 +13,8 @@ const mono = Platform.OS === 'web' ? { fontFamily: FONT, fontSize: 13, lineHeigh
 const FONT_CSS = `#root [data-spr-terminal] * { font-family: ${FONT} !important; letter-spacing: 0 !important; }`
 const FRAME = Platform.OS === 'web' ? { height: 'calc(100vh - 190px)' } : { height: 560 }
 const historyMemory = cliHistory
+const inTextField = (event) =>
+  typeof event?.target?.closest === 'function' && Boolean(event.target.closest('input, textarea, select'))
 
 const Line = ({ tone = 'text', children, ...rest }) => (
   <Text style={mono} color={TONES[tone][0]} sx={{ _dark: { color: TONES[tone][1] } }} {...rest}>{children}</Text>
@@ -117,7 +119,7 @@ const TerminalPane = ({
         </HStack>
       </HStack>
 
-      <Pressable flex={1} onPress={() => input.current?.focus?.()} accessible={false}>
+      <Pressable flex={1} onPress={(event) => { if (!inTextField(event)) input.current?.focus?.() }} accessible={false}>
         <ScrollView ref={scroll} flex={1} contentContainerStyle={{ padding: 14, gap: 8 }}
           onContentSizeChange={() => scroll.current?.scrollToEnd?.({ animated: false })}>
           {banner ? <Line tone="muted">{banner}</Line> : null}
