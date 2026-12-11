@@ -71,6 +71,9 @@ var (
 	gAllowlistObserved = map[string]map[string]time.Time{}
 
 	allowlistDNSUpdates = make(chan struct{}, 1)
+
+	gAllowlistRetry           refreshRetry
+	gAllowlistRefreshRequests = newRefreshCoalescer(func() { allowlistRefresh() })
 )
 
 func allowlistPolicyName(name string) string {
@@ -531,6 +534,15 @@ func allowlistRefresh() AllowlistStatus {
 		status.Allowlists = append(status.Allowlists, policyStatus)
 	}
 
+	failed := false
+	for _, policy := range status.Allowlists {
+		for _, source := range policy.Sources {
+			if source.Error != "" {
+				failed = true
+			}
+		}
+	}
+
 	gAllowlistMtx.Lock()
 	configured := map[string]bool{}
 	for _, item := range config.Allowlists {
@@ -540,6 +552,12 @@ func allowlistRefresh() AllowlistStatus {
 		if !configured[name] {
 			delete(gAllowlistResolved, name)
 		}
+	}
+	if failed {
+		status.LastRefresh = gAllowlistStatus.LastRefresh
+		gAllowlistRetry.failed(time.Now(), time.Duration(config.RefreshSeconds)*time.Second)
+	} else {
+		gAllowlistRetry.succeeded(time.Now())
 	}
 	gAllowlistStatus = status
 	gAllowlistMtx.Unlock()
@@ -646,8 +664,11 @@ func allowlistTicker() {
 	for range ticker.C {
 		config := allowlistConfigCopy()
 		status := allowlistStatusCopy()
+		gAllowlistMtx.Lock()
+		retryDue := gAllowlistRetry.due(time.Now())
+		gAllowlistMtx.Unlock()
 		last, err := time.Parse(time.RFC3339, status.LastRefresh)
-		if err != nil || time.Since(last) >= time.Duration(config.RefreshSeconds)*time.Second {
+		if (err != nil || time.Since(last) >= time.Duration(config.RefreshSeconds)*time.Second) && retryDue {
 			allowlistRefresh()
 		} else {
 			allowlistReprogramCurrent()
@@ -721,7 +742,7 @@ func allowlistConfigHandler(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		go allowlistRefresh()
+		gAllowlistRefreshRequests.request()
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(allowlistConfigCopy())

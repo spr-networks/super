@@ -588,25 +588,32 @@ func rustapConfigForInterface(iface string) (map[string]interface{}, bool, error
 }
 
 func rustapUpdateConfigIfOwned(w http.ResponseWriter, r *http.Request, iface string) bool {
+	Interfacesmtx.Lock()
 	conf, ok, err := readRustapConfig(iface)
 	if err != nil {
+		Interfacesmtx.Unlock()
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return true
 	}
 	if !ok {
+		Interfacesmtx.Unlock()
 		return false
 	}
 	patch, err := decodeRustapPatch(r)
 	if err != nil {
+		Interfacesmtx.Unlock()
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return true
 	}
 	updated, err := applyRustapPatch(conf, patch, iface, "")
 	if err != nil {
+		Interfacesmtx.Unlock()
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return true
 	}
-	if err := writeRustapInterfaceConfig(iface, updated); err != nil {
+	err = writeRustapInterfaceConfig(iface, updated)
+	Interfacesmtx.Unlock()
+	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return true
 	}
@@ -617,12 +624,15 @@ func rustapUpdateConfigIfOwned(w http.ResponseWriter, r *http.Request, iface str
 }
 
 func rustapChannelSwitchIfOwned(w http.ResponseWriter, iface string, params ChannelParameters, calculated CalculatedChannelParameters) bool {
+	Interfacesmtx.Lock()
 	conf, ok, err := readRustapConfig(iface)
 	if err != nil {
+		Interfacesmtx.Unlock()
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return true
 	}
 	if !ok {
+		Interfacesmtx.Unlock()
 		return false
 	}
 	phy := "vht"
@@ -647,10 +657,13 @@ func rustapChannelSwitchIfOwned(w http.ResponseWriter, iface string, params Chan
 	}
 	updated, err := applyRustapPatch(conf, patch, iface, "")
 	if err != nil {
+		Interfacesmtx.Unlock()
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return true
 	}
-	if err := writeRustapInterfaceConfig(iface, updated); err != nil {
+	err = writeRustapInterfaceConfig(iface, updated)
+	Interfacesmtx.Unlock()
+	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return true
 	}
@@ -1019,7 +1032,7 @@ func syncHostapdRadioFromRustap(conf map[string]interface{}) error {
 		}
 	}
 
-	pmfRequired := interfacePMFRequired(iface)
+	pmfRequired := interfacePMFRequiredLocked(iface)
 	mld := rustapBool(conf, "mld", false)
 	sidecarPath := getHostapdMloConfigPath(iface)
 	var sidecarData []byte
@@ -1055,7 +1068,7 @@ func syncHostapdRadioFromRustap(conf map[string]interface{}) error {
 	}
 	applyHostapdPMF(hostapd, pmfRequired)
 
-	mainData := updateExtraBSS(iface, string(hostapdConfigData(hostapd)), "")
+	mainData := updateExtraBSSLocked(iface, string(hostapdConfigData(hostapd)), "")
 	caps, err := radioSecurityForInterface(iface)
 	if err != nil {
 		return err
@@ -1072,11 +1085,10 @@ func syncHostapdRadioFromRustap(conf map[string]interface{}) error {
 		sidecarData = []byte(checked)
 	}
 	if mld {
-		if err := writeFileAtomic(sidecarPath, sidecarData, 0600); err != nil {
-			return fmt.Errorf("write hostapd MLD fallback for %s: %w", iface, err)
+		if err := writeFilePairAtomic(getHostapdConfigPath(iface), []byte(mainData), sidecarPath, sidecarData, 0600); err != nil {
+			return fmt.Errorf("write hostapd fallback for %s: %w", iface, err)
 		}
-	}
-	if err := writeFileAtomic(getHostapdConfigPath(iface), []byte(mainData), 0600); err != nil {
+	} else if err := writeFileAtomic(getHostapdConfigPath(iface), []byte(mainData), 0600); err != nil {
 		return fmt.Errorf("write hostapd fallback for %s: %w", iface, err)
 	}
 	if !mld {
@@ -1088,6 +1100,8 @@ func syncHostapdRadioFromRustap(conf map[string]interface{}) error {
 }
 
 func syncHostapdFromRustapConfig() error {
+	Interfacesmtx.Lock()
+	defer Interfacesmtx.Unlock()
 	data, err := os.ReadFile(getRustapConfigPath())
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -1130,8 +1144,12 @@ func syncHostapdFromRustapConfig() error {
 
 func regenerateRustapConfig() error {
 	Interfacesmtx.Lock()
+	defer Interfacesmtx.Unlock()
+	return regenerateRustapConfigLocked()
+}
+
+func regenerateRustapConfigLocked() error {
 	conf, err := generateRustapConfigLocked()
-	Interfacesmtx.Unlock()
 	if err != nil {
 		return err
 	}
@@ -1142,6 +1160,8 @@ func regenerateRustapConfig() error {
 }
 
 func ensureRustapConfig() error {
+	Interfacesmtx.Lock()
+	defer Interfacesmtx.Unlock()
 	data, err := os.ReadFile(getRustapConfigPath())
 	if err == nil {
 		decoder := json.NewDecoder(strings.NewReader(string(data)))
@@ -1162,7 +1182,7 @@ func ensureRustapConfig() error {
 	if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	if err := regenerateRustapConfig(); err != nil {
+	if err := regenerateRustapConfigLocked(); err != nil {
 		log.Printf("rustap: rustap.json not generated: %v", err)
 		return err
 	}

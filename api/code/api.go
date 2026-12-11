@@ -762,7 +762,10 @@ func performUpdate() string {
 	}
 
 	//2) update each plugin
-	for _, entry := range config.Plugins {
+	Configmtx.Lock()
+	plugins := slices.Clone(config.Plugins)
+	Configmtx.Unlock()
+	for _, entry := range plugins {
 		if entry.ComposeFilePath != "" && entry.Enabled == true {
 			if !updateExtension(entry.ComposeFilePath) {
 				fmt.Println("[-] Failed to update extension " + entry.ComposeFilePath)
@@ -823,7 +826,9 @@ func releasesAvailable(w http.ResponseWriter, r *http.Request) {
 
 	appended := "?" + params.Encode()
 
+	Configmtx.Lock()
 	creds := GitOptions{PlusUser, config.PlusToken, true, false}
+	Configmtx.Unlock()
 	jsonValue, _ := json.Marshal(creds)
 
 	req, err := http.NewRequest(http.MethodPost, "http://localhost/remote_container_tags"+appended, bytes.NewBuffer(jsonValue))
@@ -1368,7 +1373,6 @@ func checkDeviceExpiries(devices map[string]DeviceEntry, groups []GroupEntry) {
 	curtime := time.Now().Unix()
 	todelete := []string{}
 	updates := make(map[string]DeviceEntry)
-	deauth := map[string]string{}
 
 	doUpdate := false
 	for k, entry := range devices {
@@ -1387,9 +1391,6 @@ func checkDeviceExpiries(devices map[string]DeviceEntry, groups []GroupEntry) {
 					if !slices.Contains(entry.Policies, "disabled") {
 						entry.Policies = append(entry.Policies, "disabled")
 					}
-				}
-				if entry.MAC != "" {
-					deauth[entry.MAC] = entry.RecentIP
 				}
 			}
 		}
@@ -1419,12 +1420,8 @@ func checkDeviceExpiries(devices map[string]DeviceEntry, groups []GroupEntry) {
 
 	//did not delete anything but a disable happened, save.
 	if doUpdate && len(todelete) == 0 {
-		doReloadPSKFiles()
 		saveDevicesJson(devices)
-	}
-
-	for mac, ip := range deauth {
-		deauthStationAtIP(mac, ip)
+		doReloadPSKFiles()
 	}
 }
 
@@ -1510,6 +1507,9 @@ func deleteDeviceLocked(devices map[string]DeviceEntry, groups []GroupEntry, ide
 	saveDevicesJson(devices)
 	refreshDeviceGroupsAndPolicy(devices, groups, val)
 	doReloadPSKFiles()
+	if val.MAC != "" {
+		deauthStationAtIP(val.MAC, val.RecentIP)
+	}
 	//if the device had a VLAN Tag, also refresh vlans
 	// upon deletion
 	if val.VLANTag != "" {
@@ -1868,10 +1868,11 @@ func updateDevice(w http.ResponseWriter, r *http.Request, dev DeviceEntry, ident
 		val = DeviceEntry{}
 		exists = false
 	}
+	if !disabledSpecified {
+		dev.DeviceDisabled = val.DeviceDisabled
+	}
 	if dev.Policies != nil {
 		dev.DeviceDisabled = dev.DeviceDisabled || slices.Contains(dev.Policies, "disabled")
-	} else if !disabledSpecified {
-		dev.DeviceDisabled = val.DeviceDisabled
 	}
 
 	pskGenerated := false
@@ -2173,7 +2174,7 @@ func getGroupsJson() []GroupEntry {
 	defer groupsCacheMtx.Unlock()
 
 	if groupsCacheOK {
-		return groupsCache
+		return cloneGroups(groupsCache)
 	}
 
 	data, err := ioutil.ReadFile(GroupsConfigFile)
@@ -2187,7 +2188,17 @@ func getGroupsJson() []GroupEntry {
 
 	groupsCache = groups
 	groupsCacheOK = true
-	return groups
+	return cloneGroups(groups)
+}
+
+func cloneGroups(groups []GroupEntry) []GroupEntry {
+	out := make([]GroupEntry, len(groups))
+	for i, group := range groups {
+		out[i] = group
+		out[i].GroupTags = slices.Clone(group.GroupTags)
+		out[i].ServiceDestinations = slices.Clone(group.ServiceDestinations)
+	}
+	return out
 }
 
 var Groupsmtx sync.Mutex
@@ -2602,18 +2613,24 @@ func refreshWireguardDevice(MAC string, IP string, PublicKey string, Iface strin
 	}
 }
 
-func lookupWGDevice(devices *map[string]DeviceEntry, WGPubKey string, IP string) (DeviceEntry, bool) {
+func lookupWGDevice(devices *map[string]DeviceEntry, WGPubKey string, IP string) (string, DeviceEntry, bool) {
 	//match first WGPubKey, then first RecentIP
-	for _, device := range *devices {
-		if WGPubKey != "" && device.WGPubKey == WGPubKey {
-			return device, true
-		}
-
-		if IP != "" && device.RecentIP == IP {
-			return device, true
+	if WGPubKey != "" {
+		for key, device := range *devices {
+			if device.WGPubKey == WGPubKey {
+				return key, device, true
+			}
 		}
 	}
-	return DeviceEntry{}, false
+
+	if IP != "" {
+		for key, device := range *devices {
+			if device.RecentIP == IP {
+				return key, device, true
+			}
+		}
+	}
+	return "", DeviceEntry{}, false
 }
 
 // from https://github.com/ItsJimi/go-arp/blob/master/arp.go

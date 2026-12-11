@@ -235,8 +235,8 @@ func insertWpaConfigAndSave(interfaces []InterfaceConfig, new_wpa WPAIface) erro
 
 	config := WPASupplicantConfig{}
 
-	loaded, err := loadWpaConfigLocked()
-	if err == nil {
+	loaded, loadErr := loadWpaConfigLocked()
+	if loadErr == nil {
 		config = loaded
 	}
 
@@ -269,13 +269,19 @@ func insertWpaConfigAndSave(interfaces []InterfaceConfig, new_wpa WPAIface) erro
 	config.WPAs = wpas
 
 	file, _ := json.MarshalIndent(config, "", " ")
-	err = writeFileAtomic(WpaConfigPath, file, 0600)
+	err := writeFileAtomic(WpaConfigPath, file, 0600)
 	if err != nil {
 		log.Println(err)
 		return err
 	}
 
-	return writeWPAs(interfaces, config)
+	err = writeWPAs(interfaces, config)
+	if err != nil && loadErr == nil {
+		previous, _ := json.MarshalIndent(loaded, "", " ")
+		_ = writeFileAtomic(WpaConfigPath, previous, 0600)
+		_ = writeWPAs(interfaces, loaded)
+	}
+	return err
 }
 
 func getWpaSupplicantConfig(w http.ResponseWriter, r *http.Request) {
@@ -346,14 +352,17 @@ func updateWpaSupplicantConfig(w http.ResponseWriter, r *http.Request) {
 	}
 
 	//update the interface type
-	interfaces, err := updateInterfaceType(wpa.Iface, "Uplink", "wifi", wpa.Enabled)
+	Interfacesmtx.Lock()
+	interfaces, err := updateInterfaceTypeLocked(wpa.Iface, "Uplink", "wifi", wpa.Enabled)
 	if err != nil {
+		Interfacesmtx.Unlock()
 		log.Println(err)
 		http.Error(w, err.Error(), 400)
 		return
 	}
 
 	err = insertWpaConfigAndSave(interfaces, wpa)
+	Interfacesmtx.Unlock()
 	if err != nil {
 		log.Println(err)
 		http.Error(w, err.Error(), 400)
@@ -631,14 +640,17 @@ func updatePPPConfig(w http.ResponseWriter, r *http.Request) {
 	// need to define a PPP0 ifname and store it.
 
 	//update the interface type
-	interfaces, err := updateInterfaceType(ppp.Iface, "Uplink", "pppup", ppp.Enabled)
+	Interfacesmtx.Lock()
+	interfaces, err := updateInterfaceTypeLocked(ppp.Iface, "Uplink", "pppup", ppp.Enabled)
 	if err != nil {
+		Interfacesmtx.Unlock()
 		log.Println(err)
 		http.Error(w, err.Error(), 400)
 		return
 	}
 
 	err = insertPPPConfigAndSave(interfaces, ppp)
+	Interfacesmtx.Unlock()
 	if err != nil {
 		log.Println(err)
 		http.Error(w, err.Error(), 400)

@@ -469,10 +469,13 @@ func removeDeletedDeviceLocalMappings(devices map[string]DeviceEntry, deleted []
 }
 
 var SetupDHCPIPv4 = map[string]string{}
+var SetupDHCPmtx sync.Mutex
 var SetupAP = "wlan0"
 
 func getSetupIP(MAC string) (string, string) {
+	SetupDHCPmtx.Lock()
 	IP, exists := SetupDHCPIPv4[MAC]
+	SetupDHCPmtx.Unlock()
 	if exists {
 		Router := RouterFromTinyIP(IP)
 		return IP, Router
@@ -481,7 +484,9 @@ func getSetupIP(MAC string) (string, string) {
 }
 
 func add_setup_peer(MAC string, IP string, Router string) {
+	SetupDHCPmtx.Lock()
 	SetupDHCPIPv4[MAC] = IP
+	SetupDHCPmtx.Unlock()
 
 	//ensure setup ap is a valid interface for input ports.
 	addSetupInterface(SetupAP)
@@ -509,7 +514,7 @@ func handleDHCPResult(MAC string, IP string, Router string, Name string, Iface s
 	//wireguard integration: smoothly handle a wireguard device
 	//  gaining a MAC for the first time
 	if !exists {
-		val, exists = lookupWGDevice(&devices, "", IP)
+		_, val, exists = lookupWGDevice(&devices, "", IP)
 		if exists && val.MAC == "" && val.WGPubKey != "" {
 			//If an entry has no MAC assigned and does have a WG Pub Key
 			//assign a MAC and delete wg pubkey indexing. Will be MAC indexed now
@@ -807,9 +812,11 @@ func genNewDeviceIP(devices *map[string]DeviceEntry) (string, string) {
 	}
 
 	if isSetupMode() {
+		SetupDHCPmtx.Lock()
 		for mac, IP := range SetupDHCPIPv4 {
 			IPMap[IP] = mac
 		}
+		SetupDHCPmtx.Unlock()
 	}
 
 	/*
@@ -895,7 +902,7 @@ func abstractDhcpRequest(w http.ResponseWriter, r *http.Request) {
 	devices := getDevicesJson()
 
 	//look up the wireguard public
-	val, exists := lookupWGDevice(&devices, req.Identifier, "")
+	_, val, exists := lookupWGDevice(&devices, req.Identifier, "")
 
 	IP := ""
 	Router := ""
@@ -907,6 +914,10 @@ func abstractDhcpRequest(w http.ResponseWriter, r *http.Request) {
 
 	if IP == "" {
 		IP, Router = genNewDeviceIP(&devices)
+		if IP != "" && !exists {
+			devices[req.Identifier] = DeviceEntry{WGPubKey: req.Identifier, RecentIP: IP, Groups: []string{}, DeviceTags: []string{}}
+			saveDevicesJson(devices)
+		}
 	}
 
 	response := DHCPResponse{req.Identifier, IP, Router, getLANIP(), gDhcpConfig.LeaseTime}
@@ -941,7 +952,7 @@ func wireguardUpdate(w http.ResponseWriter, r *http.Request) {
 	SprbusPublish("wg:update", wg)
 
 	devices := getDevicesJson()
-	val, exists := lookupWGDevice(&devices, wg.PublicKey, wg.IP)
+	key, val, exists := lookupWGDevice(&devices, wg.PublicKey, wg.IP)
 	deleted := []DeviceEntry{}
 
 	if r.Method == http.MethodDelete {
@@ -949,7 +960,7 @@ func wireguardUpdate(w http.ResponseWriter, r *http.Request) {
 		if exists {
 			if val.MAC == "" {
 				//if no MAC is assigned, delete altogether
-				delete(devices, val.WGPubKey)
+				delete(devices, key)
 				deleted = append(deleted, val)
 			} else {
 				//otherwise update the WGPubKey to be empty
@@ -981,11 +992,17 @@ func wireguardUpdate(w http.ResponseWriter, r *http.Request) {
 
 			if val.MAC != "" {
 				//key by MAC address when available
+				if key != val.MAC {
+					delete(devices, key)
+				}
 				devices[val.MAC] = val
 				//remove WGPubKey
 				delete(devices, val.WGPubKey)
 			} else {
 				//key by WGPubKey
+				if key != val.WGPubKey {
+					delete(devices, key)
+				}
 				devices[val.WGPubKey] = val
 			}
 		}

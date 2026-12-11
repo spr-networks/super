@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -40,6 +41,25 @@ func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
 		_ = dirFile.Close()
 	}
 
+	return nil
+}
+
+func writeFilePairAtomic(firstPath string, firstData []byte, secondPath string, secondData []byte, perm os.FileMode) error {
+	previous, readErr := os.ReadFile(firstPath)
+	if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
+		return readErr
+	}
+	if err := writeFileAtomic(firstPath, firstData, perm); err != nil {
+		return err
+	}
+	if err := writeFileAtomic(secondPath, secondData, perm); err != nil {
+		if readErr == nil {
+			_ = writeFileAtomic(firstPath, previous, perm)
+		} else {
+			_ = os.Remove(firstPath)
+		}
+		return err
+	}
 	return nil
 }
 

@@ -206,6 +206,7 @@ var gFirewallConfig = FirewallConfig{[]ForwardingRule{}, []BlockRule{}, []Output
 
 // IP -> Iface map
 var gIfaceMap = map[string]string{}
+var gIfaceMapMtx sync.Mutex
 
 var WireguardSocketPath = TEST_PREFIX + "/state/plugins/wireguard/wireguard_plugin"
 var BASE_READY = TEST_PREFIX + "/state/base/ready"
@@ -1951,15 +1952,15 @@ func CIDRorIP(IP string) error {
 }
 
 func modifyForwardRules(w http.ResponseWriter, r *http.Request) {
-	FWmtx.Lock()
-	defer FWmtx.Unlock()
-
 	fwd := ForwardingRule{}
 	err := json.NewDecoder(r.Body).Decode(&fwd)
 	if err != nil {
 		http.Error(w, err.Error(), 400)
 		return
 	}
+
+	FWmtx.Lock()
+	defer FWmtx.Unlock()
 
 	if fwd.Protocol != "tcp" && fwd.Protocol != "udp" {
 		http.Error(w, "Invalid protocol", 400)
@@ -2009,15 +2010,15 @@ func modifyForwardRules(w http.ResponseWriter, r *http.Request) {
 }
 
 func blockIP(w http.ResponseWriter, r *http.Request) {
-	FWmtx.Lock()
-	defer FWmtx.Unlock()
-
 	br := BlockRule{}
 	err := json.NewDecoder(r.Body).Decode(&br)
 	if err != nil {
 		http.Error(w, err.Error(), 400)
 		return
 	}
+
+	FWmtx.Lock()
+	defer FWmtx.Unlock()
 
 	if br.Protocol != "tcp" && br.Protocol != "udp" {
 		http.Error(w, "Invalid protocol", 400)
@@ -2054,15 +2055,15 @@ func blockIP(w http.ResponseWriter, r *http.Request) {
 }
 
 func blockOutputIP(w http.ResponseWriter, r *http.Request) {
-	FWmtx.Lock()
-	defer FWmtx.Unlock()
-
 	br := OutputBlockRule{}
 	err := json.NewDecoder(r.Body).Decode(&br)
 	if err != nil {
 		http.Error(w, err.Error(), 400)
 		return
 	}
+
+	FWmtx.Lock()
+	defer FWmtx.Unlock()
 
 	if br.Protocol != "tcp" && br.Protocol != "udp" {
 		http.Error(w, "Invalid protocol", 400)
@@ -2099,15 +2100,15 @@ func blockOutputIP(w http.ResponseWriter, r *http.Request) {
 }
 
 func blockForwardingIP(w http.ResponseWriter, r *http.Request) {
-	FWmtx.Lock()
-	defer FWmtx.Unlock()
-
 	br := ForwardingBlockRule{}
 	err := json.NewDecoder(r.Body).Decode(&br)
 	if err != nil {
 		http.Error(w, err.Error(), 400)
 		return
 	}
+
+	FWmtx.Lock()
+	defer FWmtx.Unlock()
 
 	if br.Protocol != "tcp" && br.Protocol != "udp" {
 		http.Error(w, "Invalid protocol", 400)
@@ -2155,15 +2156,15 @@ func blockForwardingIP(w http.ResponseWriter, r *http.Request) {
 }
 
 func modifyServicePort(w http.ResponseWriter, r *http.Request) {
-	FWmtx.Lock()
-	defer FWmtx.Unlock()
-
 	port := ServicePort{}
 	err := json.NewDecoder(r.Body).Decode(&port)
 	if err != nil {
 		http.Error(w, err.Error(), 400)
 		return
 	}
+
+	FWmtx.Lock()
+	defer FWmtx.Unlock()
 
 	//only TCP/UDP supported for now
 	if port.Protocol != "tcp" && port.Protocol != "udp" {
@@ -2227,9 +2228,6 @@ func modifyServicePort(w http.ResponseWriter, r *http.Request) {
 }
 
 func modifyIcmp(w http.ResponseWriter, r *http.Request) {
-	FWmtx.Lock()
-	defer FWmtx.Unlock()
-
 	type IcmpOptions struct {
 		PingLan bool
 		PingWan bool
@@ -2242,6 +2240,9 @@ func modifyIcmp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	FWmtx.Lock()
+	defer FWmtx.Unlock()
+
 	gFirewallConfig.PingLan = options.PingLan
 	gFirewallConfig.PingWan = options.PingWan
 	saveFirewallRulesLocked()
@@ -2251,15 +2252,15 @@ func modifyIcmp(w http.ResponseWriter, r *http.Request) {
 }
 
 func modifyMulticast(w http.ResponseWriter, r *http.Request) {
-	FWmtx.Lock()
-	defer FWmtx.Unlock()
-
 	port := MulticastPort{}
 	err := json.NewDecoder(r.Body).Decode(&port)
 	if err != nil {
 		http.Error(w, err.Error(), 400)
 		return
 	}
+
+	FWmtx.Lock()
+	defer FWmtx.Unlock()
 
 	// Validate port (multicast ports should be single ports only)
 	if port.Port == "" {
@@ -2319,15 +2320,15 @@ They affect firewall policy when a device and an endpoint share a tag,
 that device is permitted to access the endpoint.
 */
 func modifyEndpoint(w http.ResponseWriter, r *http.Request) {
-	FWmtx.Lock()
-	defer FWmtx.Unlock()
-
 	endpoint := Endpoint{}
 	err := json.NewDecoder(r.Body).Decode(&endpoint)
 	if err != nil {
 		http.Error(w, err.Error(), 400)
 		return
 	}
+
+	FWmtx.Lock()
+	defer FWmtx.Unlock()
 
 	if endpoint.RuleName == "" {
 		http.Error(w, "Invalid endpoint name", 400)
@@ -3212,15 +3213,23 @@ The multicast proxy depends on this for applying tags to broadcasts.
 */
 func updateIfaceMap(ifaceMap map[string]string) {
 	file, _ := json.MarshalIndent(ifaceMap, "", " ")
-	err := ioutil.WriteFile(PublicIfaceMapFile, file, 0600)
+	err := writeFileAtomic(PublicIfaceMapFile, file, 0600)
 	if err == nil {
+		gIfaceMapMtx.Lock()
 		gIfaceMap = ifaceMap
+		gIfaceMapMtx.Unlock()
 	}
+}
+
+func currentIfaceMap() map[string]string {
+	gIfaceMapMtx.Lock()
+	defer gIfaceMapMtx.Unlock()
+	return gIfaceMap
 }
 
 func ipIfaceMappings(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(gIfaceMap)
+	json.NewEncoder(w).Encode(currentIfaceMap())
 }
 
 func getPhysicalInterfaces() []string {
@@ -3709,7 +3718,7 @@ func dynamicRouteLoop() {
 
 			//all devices processed, now update the iface mapping
 			//newIfaceMap[entry.RecentIP] = new_iface
-			if !stringMapsAreEqual(newIfaceMap, gIfaceMap) {
+			if !stringMapsAreEqual(newIfaceMap, currentIfaceMap()) {
 				updateIfaceMap(newIfaceMap)
 			}
 
@@ -3799,15 +3808,15 @@ func updateSystemDNSRedirectRule(targetIP string) error {
 }
 
 func systemDNSOverride(w http.ResponseWriter, r *http.Request) {
-	FWmtx.Lock()
-	defer FWmtx.Unlock()
-
 	dns := ""
 	err := json.NewDecoder(r.Body).Decode(&dns)
 	if err != nil {
 		http.Error(w, err.Error(), 400)
 		return
 	}
+
+	FWmtx.Lock()
+	defer FWmtx.Unlock()
 
 	if dns != "" {
 		ip := net.ParseIP(dns)

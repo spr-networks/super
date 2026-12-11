@@ -416,6 +416,12 @@ func notStaticPrefix(r *http.Request, _ *mux.RouteMatch) bool {
 }
 
 func PluginEnabled(name string) bool {
+	Configmtx.Lock()
+	defer Configmtx.Unlock()
+	return pluginEnabledLocked(name)
+}
+
+func pluginEnabledLocked(name string) bool {
 	for _, entry := range config.Plugins {
 		if entry.Name == name && entry.Enabled == true {
 			return true
@@ -425,6 +431,12 @@ func PluginEnabled(name string) bool {
 }
 
 func PlusEnabled() bool {
+	Configmtx.Lock()
+	defer Configmtx.Unlock()
+	return plusEnabledLocked()
+}
+
+func plusEnabledLocked() bool {
 	return config.PlusToken != ""
 }
 
@@ -459,7 +471,7 @@ func extensionRequiresToken(plugin PluginConfig) bool {
 }
 
 func extensionTokenSatisfied(plugin PluginConfig) bool {
-	return !extensionRequiresToken(plugin) || PlusEnabled()
+	return !extensionRequiresToken(plugin) || plusEnabledLocked()
 }
 
 func plusGitCreds(gitURL string) (string, string) {
@@ -534,7 +546,7 @@ func getPlugins(w http.ResponseWriter, r *http.Request) {
 	}
 
 	for _, defaultPlusPlugin := range gPlusExtensionDefaults {
-		if defaultPlusPlugin.TokenRequired && !PlusEnabled() {
+		if defaultPlusPlugin.TokenRequired && !plusEnabledLocked() {
 			continue
 		}
 		exists := false
@@ -848,7 +860,7 @@ func enablePlugin(name string) bool {
 	defer Configmtx.Unlock()
 	ret := false
 
-	if !PluginEnabled(name) {
+	if !pluginEnabledLocked(name) {
 		//enable it
 
 		for i, entry := range config.Plugins {
@@ -918,8 +930,11 @@ func plusTokenValid(w http.ResponseWriter, r *http.Request) {
 
 func plusToken(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
+		Configmtx.Lock()
+		token := config.PlusToken
+		Configmtx.Unlock()
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(config.PlusToken)
+		json.NewEncoder(w).Encode(token)
 		return
 	}
 
@@ -2079,7 +2094,7 @@ func installPlus() error {
 		fmt.Println("failed to log into ghcr")
 	}
 
-	if err := startExtensionServices(); err != nil {
+	if err := startExtensionServicesWith(plusEnabledLocked(), slices.Clone(config.Plugins)); err != nil {
 		fmt.Println("[i] some extensions failed to start:", err)
 	}
 
@@ -2087,10 +2102,18 @@ func installPlus() error {
 }
 
 func startExtensionServices() error {
+	Configmtx.Lock()
+	plus := plusEnabledLocked()
+	plugins := slices.Clone(config.Plugins)
+	Configmtx.Unlock()
+	return startExtensionServicesWith(plus, plugins)
+}
+
+func startExtensionServicesWith(plus bool, plugins []PluginConfig) error {
 	extensionStartMtx.Lock()
 	defer extensionStartMtx.Unlock()
 
-	if PlusEnabled() {
+	if plus {
 		//log into GHCR for PLUS
 		ghcrSuperdLogin()
 	}
@@ -2098,9 +2121,9 @@ func startExtensionServices() error {
 	//one broken plugin must not block the rest from starting
 	failed := []string{}
 
-	for _, entry := range config.Plugins {
+	for _, entry := range plugins {
 		if entry.ComposeFilePath != "" && entry.Enabled == true {
-			if entry.Name == "PFW" && entry.Plus && extensionTokenSatisfied(entry) && !pfwProvisioned() {
+			if entry.Name == "PFW" && entry.Plus && (!extensionRequiresToken(entry) || plus) && !pfwProvisioned() {
 				if !downloadPlusExtension(entry.GitURL) {
 					fmt.Println("Could not download Extension " + entry.GitURL)
 					failed = append(failed, entry.Name)
@@ -2108,7 +2131,7 @@ func startExtensionServices() error {
 				}
 			}
 			started := runPluginStartWithNetworkPrepared(entry, func() bool {
-				if entry.Plus == true && extensionTokenSatisfied(entry) {
+				if entry.Plus == true && (!extensionRequiresToken(entry) || plus) {
 					if !updateExtension(entry.ComposeFilePath) {
 						fmt.Println("Could not update Extension at " + entry.ComposeFilePath)
 					} else if entry.Name == "PFW" {
