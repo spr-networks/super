@@ -1351,6 +1351,37 @@ func applyDNSPassthru(device DeviceEntry) {
 	}
 }
 
+func removeUnusedIPAccess(devices map[string]DeviceEntry, IP string) {
+	if IP == "" {
+		return
+	}
+	for _, d := range devices {
+		if d.RecentIP == IP {
+			return
+		}
+	}
+
+	if hasPrivateUpstreamAccess(IP) {
+		removePrivateUpstreamAccess(IP)
+	}
+	if hasDNSPassthru(IP) {
+		removeDNSPassthru(IP)
+	}
+	if hasNoAPIAccess(IP) {
+		removeNoAPIAccess(IP)
+	}
+
+	FWmtx.Lock()
+	for _, e := range gFirewallConfig.Endpoints {
+		if hasFirewallDeviceEndpointEntry(IP, e) {
+			deleteDeviceEndpointEntry(IP, e)
+		}
+	}
+	FWmtx.Unlock()
+
+	clearConntrackSrcIP(IP)
+}
+
 func applyBuiltinTagFirewallRules() {
 	devices := readDevicesSnapshot()
 
@@ -1393,6 +1424,16 @@ func refreshDeviceGroupsAndPolicy(devices map[string]DeviceEntry, groups []Group
 		clearConntrackSrcIP(ipv4)
 	}
 
+	exists := true
+	if dev.MAC != "" {
+		_, exists = devices[dev.MAC]
+	} else if dev.WGPubKey != "" {
+		_, exists = devices[dev.WGPubKey]
+	}
+	if !exists {
+		removeUnusedIPAccess(devices, ipv4)
+	}
+
 	//the most recent DHCP interface is authoritative; the dhcp_access lookup
 	//below is ambiguous when stale entries exist for a moved device
 	ifname = dev.DHCPLastInterface
@@ -1422,14 +1463,8 @@ func refreshDeviceGroupsAndPolicy(devices map[string]DeviceEntry, groups []Group
 		return
 	}
 
-	if dev.MAC != "" {
-		if _, exists := devices[dev.MAC]; !exists {
-			return
-		}
-	} else if dev.WGPubKey != "" {
-		if _, exists := devices[dev.WGPubKey]; !exists {
-			return
-		}
+	if !exists {
+		return
 	}
 	if !device_disabled {
 		//add this MAC and IP to the ethernet filter. wg is a no-op

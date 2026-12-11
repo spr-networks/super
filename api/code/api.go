@@ -1585,6 +1585,9 @@ func handleDeleteDevices(w http.ResponseWriter, r *http.Request) {
 		}
 
 		for _, val := range deletedVals {
+			if val.MAC != "" {
+				deauthStationAtIP(val.MAC, val.RecentIP)
+			}
 			SprbusPublish("device:delete", scrubDevice(val))
 			deleteDNSBucketForIP(val.RecentIP)
 		}
@@ -2002,6 +2005,10 @@ func updateDevice(w http.ResponseWriter, r *http.Request, dev DeviceEntry, ident
 
 		devices[identity] = val
 		saveDevicesJson(devices)
+
+		if previousRecentIP != "" && previousRecentIP != val.RecentIP && (val.MAC == "" || val.WGPubKey == "") {
+			removeUnusedIPAccess(devices, previousRecentIP)
+		}
 
 		if val.Name != previousName || val.RecentIP != previousRecentIP {
 			updateDeviceLocalMappings(devices, deviceLocalMappingUpdate{

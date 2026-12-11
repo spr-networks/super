@@ -569,6 +569,10 @@ func handleDHCPResult(MAC string, IP string, Router string, Name string, Iface s
 
 	saveDevicesJson(devices)
 
+	if previousIP != "" && previousIP != IP && val.WGPubKey == "" {
+		removeUnusedIPAccess(devices, previousIP)
+	}
+
 	notifyFirewallDHCP(val, Iface)
 	if val.Type == DeviceTypeContainer {
 		FWmtx.Lock()
@@ -954,6 +958,7 @@ func wireguardUpdate(w http.ResponseWriter, r *http.Request) {
 	devices := getDevicesJson()
 	key, val, exists := lookupWGDevice(&devices, wg.PublicKey, wg.IP)
 	deleted := []DeviceEntry{}
+	previousIP := ""
 
 	if r.Method == http.MethodDelete {
 		//delete a device's public key
@@ -983,6 +988,7 @@ func wireguardUpdate(w http.ResponseWriter, r *http.Request) {
 			devices[newDevice.WGPubKey] = newDevice
 			val = newDevice
 		} else {
+			previousIP = val.RecentIP
 			//update recent IP
 			val.RecentIP = wg.IP
 			//override WGPubKey
@@ -1010,6 +1016,12 @@ func wireguardUpdate(w http.ResponseWriter, r *http.Request) {
 
 	saveDevicesJson(devices)
 	removeDeletedDeviceLocalMappings(devices, deleted)
+	for _, d := range deleted {
+		removeUnusedIPAccess(devices, d.RecentIP)
+	}
+	if previousIP != "" && previousIP != wg.IP && val.MAC == "" {
+		removeUnusedIPAccess(devices, previousIP)
+	}
 
 	refreshWireguardDevice(val.MAC, wg.IP, wg.PublicKey, wg.Iface, wg.Name, r.Method == http.MethodPut)
 }
