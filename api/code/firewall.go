@@ -3384,6 +3384,8 @@ func establishDevice(entry DeviceEntry, new_iface, established_route_device, rou
 	defer Groupsmtx.Unlock()
 	Devicesmtx.Lock()
 	defer Devicesmtx.Unlock()
+	FWmtx.Lock()
+	defer FWmtx.Unlock()
 
 	devices := getDevicesJson()
 	groups := getGroupsJson()
