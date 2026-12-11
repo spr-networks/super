@@ -96,9 +96,9 @@ const operationArgs = object({ operationId: string(), input: object({}, [], { ad
 
 const initialTaskOperations = ['tasks.clarify', 'tasks.explain', 'devices.inspect', 'devices.access',
   'network.traffic.inspect', 'system.plugins.status', 'system.containers.read', 'knowledge.read']
-export const initialNativeTools = (userText = '', { taskMode = false } = {}) => {
-  const specs = taskMode ? initialTaskOperations.map(id => describeUIOperations({ ids: [id] }, { taskMode }).operations[0]).filter(Boolean) : []
-  specs.push(...relevantUIOperations(userText, { taskMode, exclude: specs.map(spec => spec.id) }))
+export const initialNativeTools = (userText = '', { taskMode = false, context } = {}) => {
+  const specs = taskMode ? initialTaskOperations.map(id => describeUIOperations({ ids: [id] }, { taskMode, context }).operations[0]).filter(Boolean) : []
+  specs.push(...relevantUIOperations(userText, { taskMode, exclude: specs.map(spec => spec.id), context }))
   return [...NATIVE_TOOL_SCHEMAS, ...specs.map(spec => ({ ...nativeOperationTool(spec), defer_loading: false }))]
 }
 
@@ -158,7 +158,7 @@ export const runUIAssistantTurn = async ({ engine, history = [], userText, conte
   }
   const discovered = new Set()
   const deferredTools = new Map()
-  if (native) for (const tool of initialNativeTools(userText, { taskMode })) {
+  if (native) for (const tool of initialNativeTools(userText, { taskMode, context })) {
     if (tool.function.name === 'describe_ui_operations') continue
     discovered.add(tool.function.name)
     deferredTools.set(tool.function.name, tool)
@@ -226,7 +226,7 @@ export const runUIAssistantTurn = async ({ engine, history = [], userText, conte
       const args = decision.arguments
       let result
       if (decision.tool === 'describe_ui_operations') {
-        result = describeUIOperations(args, { taskMode })
+        result = describeUIOperations(args, { taskMode, context })
         if (!result.operations.length) throw new Error('No matching operation exists. Discover by domain or search instead of inventing an operation ID.')
         result.operations.forEach((spec) => {
           discovered.add(spec.id)
@@ -242,7 +242,7 @@ export const runUIAssistantTurn = async ({ engine, history = [], userText, conte
           readingInput = args
           return await proposalResult(spec, args)
         }
-        if (spec.kind === 'ui') return { kind: 'ui_workflow', workflow: await uiOperationHandoff(spec.id, args), rawGenerations }
+        if (spec.kind === 'ui') return { kind: 'ui_workflow', workflow: await uiOperationHandoff(spec.id, args, context), rawGenerations }
         onActivity(`Reading ${spec.label}…`)
         readingOperation = spec.id
         readingInput = args
@@ -262,7 +262,7 @@ export const runUIAssistantTurn = async ({ engine, history = [], userText, conte
           readingInput = args.input
           return await proposalResult(spec, args.input, args.reason)
         }
-        if (decision.tool === 'open_ui_workflow') return { kind: 'ui_workflow', workflow: await uiOperationHandoff(spec.id, args.input), rawGenerations }
+        if (decision.tool === 'open_ui_workflow') return { kind: 'ui_workflow', workflow: await uiOperationHandoff(spec.id, args.input, context), rawGenerations }
         onActivity(`Reading ${spec.label}…`)
         readingOperation = spec.id
         readingInput = args.input

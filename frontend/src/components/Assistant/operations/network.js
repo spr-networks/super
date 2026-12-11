@@ -67,7 +67,7 @@ const allocationSnapshot = async (input) => {
   }
   if (!config.TinyNets.includes(input.cidr)) throw new Error('Selected allocation range does not exist')
   if (config.TinyNets.length <= 1) throw new Error('Cannot remove the last allocation range')
-  const inRange = (await deviceAPI.list()).filter((device) => {
+  const inRange = Object.values((await deviceAPI.list()) || {}).filter((device) => {
     try { return Boolean(device.RecentIP) && new Address4(device.RecentIP).isInSubnet(address) } catch (error) { return false }
   })
   if (inRange.length) throw new Error('Allocation range still has device addresses; move those devices before removal')

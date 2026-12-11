@@ -942,7 +942,12 @@ const Assistant = () => {
     setCanContinueTask(false)
 
     const operationContext = {
-      isPlusDisabled: appContext.isFeaturesInitialized ? appContext.isPlusDisabled : undefined,
+      ...(appContext.isFeaturesInitialized ? {
+        features: appContext.features,
+        isWifiDisabled: appContext.isWifiDisabled,
+        isPlusDisabled: appContext.isPlusDisabled,
+        isMeshNode: appContext.isMeshNode
+      } : {}),
       ui: { assistantState: () => ({ modelId: loadedModelKey, contextWindow: loadedContextTokens, loadStatus: loadState, lastError: lastAssistantError }) }
     }
 
