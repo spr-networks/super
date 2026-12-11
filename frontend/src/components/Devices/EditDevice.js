@@ -246,7 +246,10 @@ const EditDevice = ({ device, notifyChange, ...props }) => {
     setPolicies(nextPolicies)
 
     deviceAPI
-      .updatePolicies(device.MAC || device.WGPubKey, nextPolicies)
+      .update(device.MAC || device.WGPubKey, {
+        Policies: nextPolicies,
+        DeviceDisabled: nextPolicies.includes('disabled')
+      })
       .then(notifyChange)
       .catch((error) =>
         context.error('[API] updateDevice error', error)

@@ -21,9 +21,9 @@ RUN clang -O3 -target bpf -D __BPF_TRACING__ -D SPR_XDP_STANDALONE -I"/usr/inclu
 FROM ${UBUNTU_REF} AS builder
 ENV DEBIAN_FRONTEND=noninteractive
 ARG UBUNTU_SNAPSHOT=20261210T120000Z
-ARG GO_VERSION=1.26.12
-ARG GO_SHA256_AMD64=625e6b3f7170876645a980a9c5813c1bba8b3182ba2d06f002b8dcbb599b9f1f
-ARG GO_SHA256_ARM64=f9d17b1a3568a74cf5ff519f43de64dd6b90460fb0fc875324b3df8aba991428
+ARG GO_VERSION=1.27.5
+ARG GO_SHA256_AMD64=174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91
+ARG GO_SHA256_ARM64=6646f0fca41f88090aef3ebbfc2b93a80b33c329f16f8a140302809eea0ebbdb
 ARG TARGETARCH
 COPY --from=cacerts /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 RUN set -eux; \
@@ -42,7 +42,7 @@ RUN set -eux; \
     rm "go${GO_VERSION}.linux-${TARGETARCH}.tar.gz"
 ENV PATH="/usr/local/go/bin:${PATH}" GOTOOLCHAIN=local
 WORKDIR /code
-ARG SPRBUS_JSON_COMMIT=efdec19847c82ecb70f3eef936d10e2f934ff078
+ARG SPRBUS_JSON_COMMIT=08534bc4df3d0a1899e75f30fdc2a89a51c2e85f
 RUN git init /code/sprbus-json \
  && git -C /code/sprbus-json remote add origin https://github.com/spr-networks/sprbus-json \
  && git -C /code/sprbus-json fetch --depth 1 origin "${SPRBUS_JSON_COMMIT}" \

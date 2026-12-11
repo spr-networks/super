@@ -6,7 +6,7 @@
     "url": "https://github.com/spr-networks/spr-debian-kernel/releases/download/v6.18.66-2/linux-image-6.18.66-spr-rpi-2712_8.rpi.trixie_arm64.deb",
     "hash": "sha256-xAwpHl2drzeafAJ8CsLps01Qoeka08B9/tbh3v/d3kI="
   },
-  "go": "sha256-e6hJwtfQxIXHm+RGcKNpMQbmwWrbNz2NUPkvW9EAPAE=",
+  "go": "sha256-cri6xmlmaxpycG8HA7q/iTbzFhg6/UzcR5rbKlmzR3k=",
   "src": {
     "mt76": "sha256-YuKdjBCiGV4ptTSqEmTaMd92ajIuGbHHDFPJIn2FS88=",
     "mt76-mt7996": "sha256-DFz1nRZfeNMMKuhumRlfqftM1AAjv9BSb6r5Ijc785k="

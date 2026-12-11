@@ -21,7 +21,7 @@ BUILDKIT_TAG=moby/buildkit:buildx-stable-1
 CONTAINER_TEMPLATE_TAG=ghcr.io/spr-networks/container_template:latest
 NIX_TAG=nixos/nix:2.35.3
 QEMU_USER_STATIC_TAG=multiarch/qemu-user-static:7.2.0-1
-GO_MINOR=1.26
+GO_MINOR=1.27.5
 OXWIFID_VERSION=0.1.9
 
 say() { echo "  $*" >&2; }
@@ -59,12 +59,13 @@ CONTAINERD_VERSION=$(dpkgver containerd.io)
 DOCKER_BUILDX_PLUGIN_VERSION=$(dpkgver docker-buildx-plugin)
 DOCKER_COMPOSE_PLUGIN_VERSION=$(dpkgver docker-compose-plugin)
 
-say "go ${GO_MINOR}.x toolchain"
+say "go ${GO_MINOR} toolchain"
 read -r GO_VERSION GO_SHA256_AMD64 GO_SHA256_ARM64 < <(
   curl -fsSL "https://go.dev/dl/?mode=json&include=all" | python3 -c '
 import json,sys
 gm=sys.argv[1]
-vs=[v for v in json.load(sys.stdin) if v["version"].startswith("go"+gm+".")]
+vs=[v for v in json.load(sys.stdin) if v["version"]=="go"+gm or v["version"].startswith("go"+gm+".")]
+if not vs: sys.exit("no Go release matches "+gm)
 key=lambda v:[int(x) for x in (v["version"][2:].split(".")+["0","0"])[:3] if x.isdigit()]
 v=sorted(vs,key=key)[-1]
 sha={f["arch"]:f["sha256"] for f in v["files"] if f["os"]=="linux" and f["kind"]=="archive"}
@@ -127,7 +128,7 @@ CONTAINERD_VERSION=${CONTAINERD_VERSION}
 DOCKER_BUILDX_PLUGIN_VERSION=${DOCKER_BUILDX_PLUGIN_VERSION}
 DOCKER_COMPOSE_PLUGIN_VERSION=${DOCKER_COMPOSE_PLUGIN_VERSION}
 
-# Go toolchain (download + verify; GOTOOLCHAIN=local). Must be >= go.mod (api: 1.26.0)
+# Go toolchain (download + verify; GOTOOLCHAIN=local). Must be >= go.mod (api: $(awk '/^go /{print $2}' api/code/go.mod))
 GO_VERSION=${GO_VERSION}
 GO_SHA256_AMD64=${GO_SHA256_AMD64}
 GO_SHA256_ARM64=${GO_SHA256_ARM64}
