@@ -6,11 +6,13 @@ import (
 	"bytes"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"os/exec"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/google/nftables"
 	"github.com/google/nftables/binaryutil"
@@ -20,14 +22,69 @@ import (
 
 // NFTClient wraps the google/nftables client with our abstractions
 type NFTClient struct {
-	conn *nftables.Conn
+	mu      sync.Mutex
+	conn    *nftables.Conn
+	lasting bool
 }
 
 // NewNFTClient creates a new NFT client
 func NewNFTClient() *NFTClient {
-	return &NFTClient{
-		conn: &nftables.Conn{},
+	conn, err := nftables.New(nftables.AsLasting())
+	if err != nil {
+		return &NFTClient{conn: &nftables.Conn{}}
 	}
+	return &NFTClient{conn: conn, lasting: true}
+}
+
+func (c *NFTClient) close() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.lasting {
+		c.conn.CloseLasting()
+	}
+}
+
+func (c *NFTClient) check(err error) error {
+	if err == nil || !c.lasting || errors.Is(err, unix.ENOENT) || errors.Is(err, unix.EEXIST) {
+		return err
+	}
+	c.conn.CloseLasting()
+	if conn, newErr := nftables.New(nftables.AsLasting()); newErr == nil {
+		c.conn = conn
+	} else {
+		c.conn = &nftables.Conn{}
+		c.lasting = false
+	}
+	return err
+}
+
+func (c *NFTClient) flush() error {
+	return c.check(c.conn.Flush())
+}
+
+func (c *NFTClient) getSetByName(t *nftables.Table, name string) (*nftables.Set, error) {
+	set, err := c.conn.GetSetByName(t, name)
+	return set, c.check(err)
+}
+
+func (c *NFTClient) getSetElements(set *nftables.Set) ([]nftables.SetElement, error) {
+	elements, err := c.conn.GetSetElements(set)
+	return elements, c.check(err)
+}
+
+func (c *NFTClient) listTables() ([]*nftables.Table, error) {
+	tables, err := c.conn.ListTables()
+	return tables, c.check(err)
+}
+
+func (c *NFTClient) listChains() ([]*nftables.Chain, error) {
+	chains, err := c.conn.ListChains()
+	return chains, c.check(err)
+}
+
+func (c *NFTClient) getRules(t *nftables.Table, chain *nftables.Chain) ([]*nftables.Rule, error) {
+	rules, err := c.conn.GetRules(t, chain)
+	return rules, c.check(err)
 }
 
 // TableFamily represents nftables table families
@@ -105,13 +162,19 @@ var (
 
 // GetTable gets or creates a table
 func (c *NFTClient) GetTable(family TableFamily, name string) *nftables.Table {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.getTable(family, name)
+}
+
+func (c *NFTClient) getTable(family TableFamily, name string) *nftables.Table {
 	table := &nftables.Table{
 		Family: nftables.TableFamily(family),
 		Name:   name,
 	}
 
 	// Try to get existing table first
-	tables, err := c.conn.ListTables()
+	tables, err := c.listTables()
 	if err == nil {
 		for _, t := range tables {
 			if t.Family == table.Family && t.Name == table.Name {
@@ -126,12 +189,17 @@ func (c *NFTClient) GetTable(family TableFamily, name string) *nftables.Table {
 
 // GetMap gets an existing map
 func (c *NFTClient) GetMap(family TableFamily, tableName, mapName string) (*nftables.Set, error) {
-	table := c.GetTable(family, tableName)
-	if table == nil {
-		return nil, fmt.Errorf("table %s not found", tableName)
-	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.getMap(family, tableName, mapName)
+}
 
-	set, err := c.conn.GetSetByName(table, mapName)
+func tableRef(family TableFamily, name string) *nftables.Table {
+	return &nftables.Table{Family: nftables.TableFamily(family), Name: name}
+}
+
+func (c *NFTClient) getMap(family TableFamily, tableName, mapName string) (*nftables.Set, error) {
+	set, err := c.getSetByName(tableRef(family, tableName), mapName)
 	if err != nil {
 		return nil, err
 	}
@@ -141,12 +209,14 @@ func (c *NFTClient) GetMap(family TableFamily, tableName, mapName string) (*nfta
 
 // ListMapElements lists all elements in a map and returns them as JSON
 func (c *NFTClient) ListMapElements(family TableFamily, tableName, mapName string) ([]byte, error) {
-	set, err := c.GetMap(family, tableName, mapName)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	set, err := c.getMap(family, tableName, mapName)
 	if err != nil {
 		return nil, err
 	}
 
-	elements, err := c.conn.GetSetElements(set)
+	elements, err := c.getSetElements(set)
 	if err != nil {
 		return nil, err
 	}
@@ -191,12 +261,14 @@ func mapElementsJSON(family TableFamily, tableName, mapName string, set *nftable
 
 // ListSetElements lists all elements in a set and returns them as JSON
 func (c *NFTClient) ListSetElements(family TableFamily, tableName, setName string) ([]byte, error) {
-	set, err := c.GetMap(family, tableName, setName)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	set, err := c.getMap(family, tableName, setName)
 	if err != nil {
 		return nil, err
 	}
 
-	elements, err := c.conn.GetSetElements(set)
+	elements, err := c.getSetElements(set)
 	if err != nil {
 		return nil, err
 	}
@@ -235,7 +307,9 @@ func (c *NFTClient) AddMapElement(family TableFamily, tableName, mapName string,
 
 // AddMapElementRange adds an element with an inclusive key range (keyEnd == key for a single point)
 func (c *NFTClient) AddMapElementRange(family TableFamily, tableName, mapName string, key, keyEnd, value []byte) error {
-	set, err := c.GetMap(family, tableName, mapName)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	set, err := c.getMap(family, tableName, mapName)
 	if err != nil {
 		return fmt.Errorf("failed to get map %s/%s/%s: %w", familyToString(family), tableName, mapName, err)
 	}
@@ -328,7 +402,7 @@ func (c *NFTClient) AddMapElementRange(family TableFamily, tableName, mapName st
 		return fmt.Errorf("failed to add element to set: %w", err)
 	}
 
-	err = c.conn.Flush()
+	err = c.flush()
 	if err != nil {
 		return fmt.Errorf("failed to flush after adding element: %w", err)
 	}
@@ -353,7 +427,9 @@ func (c *NFTClient) DeleteMapElement(family TableFamily, tableName, mapName stri
 
 // DeleteMapElementRange deletes an element with an inclusive key range
 func (c *NFTClient) DeleteMapElementRange(family TableFamily, tableName, mapName string, key, keyEnd []byte) error {
-	set, err := c.GetMap(family, tableName, mapName)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	set, err := c.getMap(family, tableName, mapName)
 	if err != nil {
 		return fmt.Errorf("failed to get map %s/%s/%s: %w", familyToString(family), tableName, mapName, err)
 	}
@@ -399,7 +475,7 @@ func (c *NFTClient) DeleteMapElementRange(family TableFamily, tableName, mapName
 		return fmt.Errorf("failed to delete element from set: %w", err)
 	}
 
-	err = c.conn.Flush()
+	err = c.flush()
 	if err != nil {
 		// Check if this is the known issue
 		if strings.Contains(err.Error(), "conn.Receive: netlink receive: invalid argument") {
@@ -413,14 +489,16 @@ func (c *NFTClient) DeleteMapElementRange(family TableFamily, tableName, mapName
 
 // GetMapElement checks if an element exists in a map
 func (c *NFTClient) GetMapElement(family TableFamily, tableName, mapName string, key []byte) error {
-	set, err := c.GetMap(family, tableName, mapName)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	set, err := c.getMap(family, tableName, mapName)
 	if err != nil {
 		return err
 	}
 
 	key = coerceToType(set.KeyType, key)
 
-	elements, err := c.conn.GetSetElements(set)
+	elements, err := c.getSetElements(set)
 	if err != nil {
 		return err
 	}
@@ -443,16 +521,18 @@ type MapSnapshot struct {
 
 // SnapshotMaps dumps each named map once. Missing maps are recorded as empty.
 func (c *NFTClient) SnapshotMaps(family TableFamily, tableName string, mapNames []string) *MapSnapshot {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	snap := &MapSnapshot{
 		maps:    make(map[string]map[string]struct{}, len(mapNames)),
 		entries: make(map[string][]verdictEntry, len(mapNames)),
 	}
-	table := c.GetTable(family, tableName)
+	table := tableRef(family, tableName)
 	for _, name := range mapNames {
 		keys := map[string]struct{}{}
 		if table != nil {
-			if set, err := c.conn.GetSetByName(table, name); err == nil {
-				if elements, err := c.conn.GetSetElements(set); err == nil {
+			if set, err := c.getSetByName(table, name); err == nil {
+				if elements, err := c.getSetElements(set); err == nil {
 					for _, el := range elements {
 						keys[string(el.Key)] = struct{}{}
 						if parts := splitConcatKey(name, el.Key); parts != nil {
@@ -511,18 +591,22 @@ func (s *MapSnapshot) HasElement(mapName string, keyParts []string) bool {
 
 // FlushMap removes all elements from a map
 func (c *NFTClient) FlushMap(family TableFamily, tableName, mapName string) error {
-	set, err := c.GetMap(family, tableName, mapName)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	set, err := c.getMap(family, tableName, mapName)
 	if err != nil {
 		return err
 	}
 
 	c.conn.FlushSet(set)
-	return c.conn.Flush()
+	return c.flush()
 }
 
 // FlushChain removes all rules from a chain
 func (c *NFTClient) FlushChain(family TableFamily, tableName, chainName string) error {
-	table := c.GetTable(family, tableName)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	table := c.getTable(family, tableName)
 
 	chain := &nftables.Chain{
 		Name:  chainName,
@@ -530,12 +614,14 @@ func (c *NFTClient) FlushChain(family TableFamily, tableName, chainName string) 
 	}
 
 	c.conn.FlushChain(chain)
-	return c.conn.Flush()
+	return c.flush()
 }
 
 // AddSetElement adds an element to a set
 func (c *NFTClient) AddSetElement(family TableFamily, tableName, setName string, element []byte) error {
-	set, err := c.GetMap(family, tableName, setName)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	set, err := c.getMap(family, tableName, setName)
 	if err != nil {
 		return err
 	}
@@ -585,12 +671,14 @@ func (c *NFTClient) AddSetElement(family TableFamily, tableName, setName string,
 		return err
 	}
 
-	return c.conn.Flush()
+	return c.flush()
 }
 
 // DeleteSetElement deletes an element from a set
 func (c *NFTClient) DeleteSetElement(family TableFamily, tableName, setName string, element []byte) error {
-	set, err := c.GetMap(family, tableName, setName)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	set, err := c.getMap(family, tableName, setName)
 	if err != nil {
 		return err
 	}
@@ -640,23 +728,27 @@ func (c *NFTClient) DeleteSetElement(family TableFamily, tableName, setName stri
 		return err
 	}
 
-	return c.conn.Flush()
+	return c.flush()
 }
 
 // FlushSet removes all elements from a set
 func (c *NFTClient) FlushSet(family TableFamily, tableName, setName string) error {
-	set, err := c.GetMap(family, tableName, setName)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	set, err := c.getMap(family, tableName, setName)
 	if err != nil {
 		return err
 	}
 
 	c.conn.FlushSet(set)
-	return c.conn.Flush()
+	return c.flush()
 }
 
 // ListTables lists all tables and returns them as JSON
 func (c *NFTClient) ListTables() ([]byte, error) {
-	tables, err := c.conn.ListTables()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	tables, err := c.listTables()
 	if err != nil {
 		return nil, err
 	}
@@ -680,7 +772,9 @@ func (c *NFTClient) ListTables() ([]byte, error) {
 
 // CheckTable checks if a table exists
 func (c *NFTClient) CheckTable(family TableFamily, tableName string) error {
-	tables, err := c.conn.ListTables()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	tables, err := c.listTables()
 	if err != nil {
 		return err
 	}
@@ -1176,16 +1270,24 @@ func VerdictToBytes(verdict string) ([]byte, error) {
 
 // Global client instance
 var globalNFTClient *NFTClient
+var globalNFTClientMtx sync.Mutex
 
 // InitNFTClient initializes the global NFT client
 func InitNFTClient() {
+	globalNFTClientMtx.Lock()
+	defer globalNFTClientMtx.Unlock()
+	if globalNFTClient != nil {
+		globalNFTClient.close()
+	}
 	globalNFTClient = NewNFTClient()
 }
 
 // GetNFTClient returns the global NFT client, initializing if needed
 func GetNFTClient() *NFTClient {
+	globalNFTClientMtx.Lock()
+	defer globalNFTClientMtx.Unlock()
 	if globalNFTClient == nil {
-		InitNFTClient()
+		globalNFTClient = NewNFTClient()
 	}
 	return globalNFTClient
 }
@@ -1605,17 +1707,19 @@ func AddInterfaceToSetWithTable(family, table, setName, iface string) error {
 
 func QuarantineContainerDHCPInterface(iface string) error {
 	client := GetNFTClient()
+	client.mu.Lock()
+	defer client.mu.Unlock()
 	type setState struct {
 		set      *nftables.Set
 		elements []nftables.SetElement
 	}
 	states := map[string]setState{}
 	for _, name := range []string{"wired_lan_interfaces", "setup_interfaces_dhcp", "container_interfaces", "dhcp_access"} {
-		set, err := client.GetMap(TableFamilyInet, "filter", name)
+		set, err := client.getMap(TableFamilyInet, "filter", name)
 		if err != nil {
 			return err
 		}
-		elements, err := client.conn.GetSetElements(set)
+		elements, err := client.getSetElements(set)
 		if err != nil {
 			return err
 		}
@@ -1659,7 +1763,7 @@ func QuarantineContainerDHCPInterface(iface string) error {
 			return err
 		}
 	}
-	return client.conn.Flush()
+	return client.flush()
 }
 
 // DeleteInterfaceFromSetWithTable removes an interface from a set in a specific table
@@ -1897,6 +2001,8 @@ func AddIfaceIPCIDRVerdictElement(family, tableName, mapName, iface, cidr, verdi
 	if err != nil {
 		return err
 	}
+	client.mu.Lock()
+	defer client.mu.Unlock()
 
 	// Parse CIDR to get network and range
 	_, ipNet, err := net.ParseCIDR(cidr)
@@ -1942,7 +2048,7 @@ func AddIfaceIPCIDRVerdictElement(family, tableName, mapName, iface, cidr, verdi
 	}
 	element.VerdictData = verdictData
 
-	set, err := client.GetMap(f, tableName, mapName)
+	set, err := client.getMap(f, tableName, mapName)
 	if err != nil {
 		return err
 	}
@@ -1952,7 +2058,7 @@ func AddIfaceIPCIDRVerdictElement(family, tableName, mapName, iface, cidr, verdi
 		return err
 	}
 
-	return client.conn.Flush()
+	return client.flush()
 }
 
 // AddIPIfaceCIDRVerdictElement adds an element with CIDR IP.Interface:Verdict format to interval maps
@@ -1961,8 +2067,10 @@ func AddIPIfaceCIDRVerdictElement(family, tableName, mapName, cidr, iface, verdi
 	if err != nil {
 		return err
 	}
+	client.mu.Lock()
+	defer client.mu.Unlock()
 
-	set, err := client.GetMap(f, tableName, mapName)
+	set, err := client.getMap(f, tableName, mapName)
 	if err != nil {
 		return fmt.Errorf("failed to get map %s/%s/%s: %w", family, tableName, mapName, err)
 	}
@@ -2020,7 +2128,7 @@ func AddIPIfaceCIDRVerdictElement(family, tableName, mapName, cidr, iface, verdi
 		return fmt.Errorf("failed to add CIDR element: %w", err)
 	}
 
-	return client.conn.Flush()
+	return client.flush()
 }
 
 // createVerdictData creates verdict data for nftables elements
@@ -2070,7 +2178,9 @@ func CreateIPIfaceVerdictMap(family, tableName, mapName string) error {
 	if err := CheckTableExists(family, tableName); err != nil {
 		return fmt.Errorf("table %s not found", tableName)
 	}
-	table := client.GetTable(f, tableName)
+	client.mu.Lock()
+	defer client.mu.Unlock()
+	table := client.getTable(f, tableName)
 
 	keyType, err := nftables.ConcatSetType(nftables.TypeIPAddr, nftables.TypeIFName)
 	if err != nil {
@@ -2089,7 +2199,7 @@ func CreateIPIfaceVerdictMap(family, tableName, mapName string) error {
 	if err := client.conn.AddSet(m, nil); err != nil {
 		return fmt.Errorf("failed to create map %s: %v", mapName, err)
 	}
-	if err := client.conn.Flush(); err != nil {
+	if err := client.flush(); err != nil {
 		return fmt.Errorf("failed to create map %s: %v", mapName, err)
 	}
 
@@ -2104,12 +2214,14 @@ func CreateIPv4IntervalSet(family, tableName, setName string) error {
 	if err := CheckTableExists(family, tableName); err != nil {
 		return fmt.Errorf("table %s not found", tableName)
 	}
-	table := client.GetTable(f, tableName)
+	client.mu.Lock()
+	defer client.mu.Unlock()
+	table := client.getTable(f, tableName)
 	set := &nftables.Set{Table: table, Name: setName, KeyType: nftables.TypeIPAddr, Interval: true}
 	if err := client.conn.AddSet(set, nil); err != nil {
 		return fmt.Errorf("failed to create set %s: %v", setName, err)
 	}
-	if err := client.conn.Flush(); err != nil {
+	if err := client.flush(); err != nil {
 		return fmt.Errorf("failed to create set %s: %v", setName, err)
 	}
 	return nil
@@ -2141,7 +2253,9 @@ func addRuleExprs(family, tableName, chainName string, exprs []expr.Any, insert 
 	if err := CheckTableExists(family, tableName); err != nil {
 		return fmt.Errorf("table %s not found", tableName)
 	}
-	table := client.GetTable(f, tableName)
+	client.mu.Lock()
+	defer client.mu.Unlock()
+	table := client.getTable(f, tableName)
 
 	rule := &nftables.Rule{
 		Table: table,
@@ -2154,7 +2268,7 @@ func addRuleExprs(family, tableName, chainName string, exprs []expr.Any, insert 
 	} else {
 		client.conn.AddRule(rule)
 	}
-	return client.conn.Flush()
+	return client.flush()
 }
 
 // ipv4Dependency matches `meta nfproto ipv4`, the implicit dependency nft
@@ -2213,7 +2327,9 @@ func CreateAllowlistDestinationChain(family, tableName, chainName, setName strin
 	if err != nil {
 		return err
 	}
-	table := client.GetTable(f, tableName)
+	client.mu.Lock()
+	defer client.mu.Unlock()
+	table := client.getTable(f, tableName)
 	if table == nil {
 		return fmt.Errorf("table %s not found", tableName)
 	}
@@ -2228,7 +2344,7 @@ func CreateAllowlistDestinationChain(family, tableName, chainName, setName strin
 		Chain: chain,
 		Exprs: []expr.Any{&expr.Verdict{Kind: expr.VerdictDrop}},
 	})
-	if err := client.conn.Flush(); err != nil {
+	if err := client.flush(); err != nil {
 		return fmt.Errorf("failed to create fail-closed allowlist chain %s: %w", chainName, err)
 	}
 	return nil
@@ -2239,12 +2355,11 @@ func EnsureAllowlistDestinationRule(family, tableName, chainName, setName string
 	if err != nil {
 		return err
 	}
-	table := client.GetTable(f, tableName)
-	if table == nil {
-		return fmt.Errorf("table %s not found", tableName)
-	}
+	table := tableRef(f, tableName)
 	chain := &nftables.Chain{Name: chainName, Table: table}
-	rules, err := client.conn.GetRules(table, chain)
+	client.mu.Lock()
+	rules, err := client.getRules(table, chain)
+	client.mu.Unlock()
 	if err != nil {
 		if denyErr := addRuleExprs(family, tableName, chainName, []expr.Any{
 			&expr.Verdict{Kind: expr.VerdictDrop},
@@ -2431,13 +2546,15 @@ func GetIPFromSet(family, tableName, setName, ip string) error {
 	if err != nil {
 		return err
 	}
+	client.mu.Lock()
+	defer client.mu.Unlock()
 
-	set, err := client.GetMap(f, tableName, setName)
+	set, err := client.getMap(f, tableName, setName)
 	if err != nil {
 		return fmt.Errorf("failed to get set %s/%s/%s: %w", familyToString(f), tableName, setName, err)
 	}
 
-	elements, err := client.conn.GetSetElements(set)
+	elements, err := client.getSetElements(set)
 	if err != nil {
 		return fmt.Errorf("failed to get set elements: %w", err)
 	}
@@ -2463,6 +2580,8 @@ func AddCIDRToSet(family, tableName, setName, cidr string) error {
 	if err != nil {
 		return err
 	}
+	client.mu.Lock()
+	defer client.mu.Unlock()
 
 	// Parse CIDR to get network and range
 	_, ipNet, err := net.ParseCIDR(cidr)
@@ -2507,7 +2626,7 @@ func AddCIDRToSet(family, tableName, setName, cidr string) error {
 		IntervalEnd: true,
 	}
 
-	set, err := client.GetMap(f, tableName, setName)
+	set, err := client.getMap(f, tableName, setName)
 	if err != nil {
 		return err
 	}
@@ -2517,7 +2636,7 @@ func AddCIDRToSet(family, tableName, setName, cidr string) error {
 		return err
 	}
 
-	return client.conn.Flush()
+	return client.flush()
 }
 
 func AddIPRangesToSet(family, tableName, setName string, ranges [][2]net.IP, verdict ...string) error {
@@ -2525,8 +2644,10 @@ func AddIPRangesToSet(family, tableName, setName string, ranges [][2]net.IP, ver
 	if err != nil {
 		return err
 	}
+	client.mu.Lock()
+	defer client.mu.Unlock()
 
-	set, err := client.GetMap(f, tableName, setName)
+	set, err := client.getMap(f, tableName, setName)
 	if err != nil {
 		return err
 	}
@@ -2546,7 +2667,7 @@ func AddIPRangesToSet(family, tableName, setName string, ranges [][2]net.IP, ver
 		if err := client.conn.SetAddElements(set, batch); err != nil {
 			return err
 		}
-		if err := client.conn.Flush(); err != nil {
+		if err := client.flush(); err != nil {
 			return err
 		}
 		batch = batch[:0]
@@ -2688,13 +2809,10 @@ func CheckChainExists(family, tableName, chainName string) error {
 	if err != nil {
 		return err
 	}
+	client.mu.Lock()
+	defer client.mu.Unlock()
 
-	table := client.GetTable(f, tableName)
-	if table == nil {
-		return fmt.Errorf("table %s not found", tableName)
-	}
-
-	chains, err := client.conn.ListChains()
+	chains, err := client.listChains()
 	if err != nil {
 		return err
 	}
@@ -2714,8 +2832,10 @@ func AddChain(family, tableName, chainName string) error {
 	if err != nil {
 		return err
 	}
+	client.mu.Lock()
+	defer client.mu.Unlock()
 
-	table := client.GetTable(f, tableName)
+	table := client.getTable(f, tableName)
 	if table == nil {
 		return fmt.Errorf("table %s not found", tableName)
 	}
@@ -2726,7 +2846,7 @@ func AddChain(family, tableName, chainName string) error {
 	}
 
 	client.conn.AddChain(chain)
-	return client.conn.Flush()
+	return client.flush()
 }
 
 // DeleteChain deletes a chain
@@ -2735,13 +2855,15 @@ func DeleteChain(family, tableName, chainName string) error {
 	if err != nil {
 		return err
 	}
+	client.mu.Lock()
+	defer client.mu.Unlock()
 
-	table := client.GetTable(f, tableName)
+	table := client.getTable(f, tableName)
 	chain := &nftables.Chain{
 		Name:  chainName,
 		Table: table,
 	}
 
 	client.conn.DelChain(chain)
-	return client.conn.Flush()
+	return client.flush()
 }
