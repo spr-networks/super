@@ -6,7 +6,7 @@ require (
 	github.com/bradfitz/ip2asn v0.0.0-20220725205325-1069e332e707
 	github.com/dutchcoders/go-ouitools v0.0.0-20150909074929-ac8139d3326a
 	github.com/gorilla/mux v1.8.1
-	github.com/spr-networks/sprbus-json v0.0.0-20260728202422-08534bc4df3d
+	github.com/spr-networks/sprbus-json v0.0.1
 )
 
 require (

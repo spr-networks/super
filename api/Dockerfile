@@ -42,7 +42,7 @@ RUN set -eux; \
     rm "go${GO_VERSION}.linux-${TARGETARCH}.tar.gz"
 ENV PATH="/usr/local/go/bin:${PATH}" GOTOOLCHAIN=local
 WORKDIR /code
-ARG SPRBUS_JSON_COMMIT=08534bc4df3d0a1899e75f30fdc2a89a51c2e85f
+ARG SPRBUS_JSON_COMMIT=bbdf4303579098e87c2770317eda170419f1519c
 RUN git init /code/sprbus-json \
  && git -C /code/sprbus-json remote add origin https://github.com/spr-networks/sprbus-json \
  && git -C /code/sprbus-json fetch --depth 1 origin "${SPRBUS_JSON_COMMIT}" \

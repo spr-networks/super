@@ -7,7 +7,7 @@ require (
 	github.com/PaesslerAG/jsonpath v0.1.1
 	github.com/gorilla/mux v1.8.1
 	github.com/hashicorp/go-msgpack v0.5.5
-	github.com/spr-networks/sprbus-json v0.0.0-20260728202422-08534bc4df3d
+	github.com/spr-networks/sprbus-json v0.0.1
 	go.etcd.io/bbolt v1.5.1
 )
 

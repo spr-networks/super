@@ -13,8 +13,8 @@ github.com/shopspring/decimal v1.6.0 h1:DcTwjCj4tJPLuGZYsR9W0hyX9pQwMIkdo26Ig1T9
 github.com/shopspring/decimal v1.6.0/go.mod h1:gawqmDU56v4yIKSwfBSFip1HdCCXN8/+DMd9qYNcwME=
 github.com/sirupsen/logrus v1.10.2 h1:G2SED73/qrAu6YwbdxOD6peLkCBI3z7L+ykJFTXJBBo=
 github.com/sirupsen/logrus v1.10.2/go.mod h1:SLEg8TqYulVKKfIGHldVp2K2aYz2DKSVBq4g/H5bR7Q=
-github.com/spr-networks/sprbus-json v0.0.0-20260728202422-08534bc4df3d h1:D/cUdtDQK3ZeHNJ/NaxiKSXRBZnxvwRvE8E3On8jQ3M=
-github.com/spr-networks/sprbus-json v0.0.0-20260728202422-08534bc4df3d/go.mod h1:UQWYwyUaef7Piiwke1dmT01+VNFysQDeqpjKrZLSMzA=
+github.com/spr-networks/sprbus-json v0.0.1 h1:3g25NQp50U6uhXhFpo73PnCcJZvBmf7rdGXE8WWP990=
+github.com/spr-networks/sprbus-json v0.0.1/go.mod h1:SZpSlul9eu53dciSVJiN84gZJ4DbdmyFo4o1nvqPQRw=
 github.com/stretchr/testify v1.12.1 h1:EuwCh5fleGS7H32xRwO3wRGT7DxrDhLAT6FF8MpWDWE=
 github.com/stretchr/testify v1.12.1/go.mod h1:MDEgiDPPsNp5cuIrHPPCyornHKgEVbtFUmoNlxoYthg=
 go.etcd.io/bbolt v1.5.1 h1:v4da8N7R61m6hI4G2EsIU+ulvUSwtYwH9KYUuQZMX+U=

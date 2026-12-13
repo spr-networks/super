@@ -5,7 +5,7 @@ go 1.27.5
 require (
 	github.com/florianl/go-nflog/v2 v2.3.0
 	github.com/google/gopacket v1.1.19
-	github.com/spr-networks/sprbus-json v0.0.0-20260728202422-08534bc4df3d
+	github.com/spr-networks/sprbus-json v0.0.1
 	github.com/vishvananda/netlink v1.3.1
 	golang.org/x/sys v0.51.0
 )

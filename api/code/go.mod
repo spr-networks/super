@@ -16,7 +16,7 @@ require (
 	github.com/influxdata/influxdb-client-go/v2 v2.14.0
 	github.com/pquerna/otp v1.5.0
 	github.com/spr-networks/spr-apns-proxy v0.0.0-20240313234339-74463a982772
-	github.com/spr-networks/sprbus-json v0.0.0-20260728202422-08534bc4df3d
+	github.com/spr-networks/sprbus-json v0.0.1
 	github.com/vishvananda/netlink v1.3.1
 	golang.org/x/crypto v0.61.0
 	golang.org/x/net v0.65.0
