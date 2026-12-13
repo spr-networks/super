@@ -52,7 +52,7 @@ import {
   ShieldOff
 } from 'lucide-react-native'
 
-const ThreePointSlider = ({ value, onChange }) => {
+const ThreePointSlider = ({ value, onChange, label }) => {
   const colorMode = useColorMode()
   const [position, setPosition] = useState(value)
 
@@ -91,7 +91,7 @@ const ThreePointSlider = ({ value, onChange }) => {
   }
 
   return (
-    <Pressable onPress={handlePress}>
+    <Pressable onPress={handlePress} accessibilityLabel={label}>
       <Box
         width={80}
         height={32}
@@ -167,68 +167,33 @@ const DNSBlocklist = ({ config, ...props }) => {
       Category: 'ads'
     },
     {
-      Info: 'BlockList Project Ads',
-      URI: 'https://raw.githubusercontent.com/blocklistproject/Lists/master/ads.txt',
+      Info: 'HaGeZi Multi PRO',
+      URI: 'https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/pro-onlydomains.txt',
       Category: 'ads'
     },
     {
-      Info: 'BlockList Project Facebook',
-      URI: 'https://raw.githubusercontent.com/blocklistproject/Lists/master/facebook.txt',
+      Info: 'HaGeZi Social Networks',
+      URI: 'https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/social-onlydomains.txt',
       Category: 'social'
     },
     {
-      Info: 'BlockList Project Twitter, X',
-      URI: 'https://raw.githubusercontent.com/blocklistproject/Lists/master/twitter.txt',
-      Category: 'social'
-    },
-    {
-      Info: 'BlockList Project TikTok',
-      URI: 'https://raw.githubusercontent.com/blocklistproject/Lists/master/tiktok.txt',
-      Category: 'social'
-    },
-    {
-      Info: 'BlockList Project WhatsApp',
-      URI: 'https://raw.githubusercontent.com/blocklistproject/Lists/master/whatsapp.txt',
-      Category: 'social'
-    },
-    {
-      Info: 'BlockList Project Youtube',
-      URI: 'https://raw.githubusercontent.com/blocklistproject/Lists/master/youtube.txt',
-      Category: 'social'
-    },
-    {
-      Info: 'BlockList Project Fortnite',
-      URI: 'https://raw.githubusercontent.com/blocklistproject/Lists/master/fortnite.txt',
-      Category: 'gaming'
-    },
-    {
-      Info: 'BlockList Project Malware',
-      URI: 'https://raw.githubusercontent.com/blocklistproject/Lists/master/malware.txt',
+      Info: 'HaGeZi Threat Intelligence Feeds',
+      URI: 'https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/tif-onlydomains.txt',
       Category: 'malware'
     },
     {
-      Info: 'BlockList Project Pornography List',
-      URI: 'https://raw.githubusercontent.com/blocklistproject/Lists/master/porn.txt',
+      Info: 'HaGeZi NSFW',
+      URI: 'https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/nsfw-onlydomains.txt',
       Category: 'adult'
     },
     {
-      Info: 'BlockList Project Gambling',
-      URI: 'https://raw.githubusercontent.com/blocklistproject/Lists/master/gambling.txt',
+      Info: 'HaGeZi Gambling',
+      URI: 'https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/gambling-onlydomains.txt',
       Category: 'gambling'
     },
     {
-      Info: 'BlockList Project Redirect List, often used with spam',
-      URI: 'https://raw.githubusercontent.com/blocklistproject/Lists/master/redirect.txt',
-      Category: 'ads'
-    },
-    {
-      Info: 'BlockList Project Tracker List for sites that track and gather visitor information',
-      URI: 'https://raw.githubusercontent.com/blocklistproject/Lists/master/tracking.txt',
-      Category: 'ads'
-    },
-    {
-      Info: 'BlockList Project Everything list',
-      URI: 'https://raw.githubusercontent.com/blocklistproject/Lists/master/everything.txt'
+      Info: 'NetAPI phishing and scam domains',
+      URI: 'https://netapi.com/api2/netapi-compromised-domains-short.txt'
     }
   ]
 
@@ -467,15 +432,15 @@ const DNSBlocklist = ({ config, ...props }) => {
       return uri
     }
 
-    return m[1].replace('blocklistproject', 'BlockList Project') || uri
+    return m[1].replace('hagezi', 'HaGeZi') || uri
   }
 
   const niceTitle = (title) => {
-    if (title == 'BlockList Project Ads') {
+    if (title == 'HaGeZi Multi PRO') {
       return title
     }
 
-    return title?.replace('BlockList Project ', '')
+    return title?.replace('HaGeZi ', '')
   }
 
   const toggleShowURI = (e) => {
@@ -654,6 +619,7 @@ const DNSBlocklist = ({ config, ...props }) => {
               </Text>
             </HStack>
             <ThreePointSlider
+              label={name}
               value={categoryBlockState(name)}
               onChange={(v) => handleCategorySwitch(name, v)}
             />

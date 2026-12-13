@@ -1021,11 +1021,11 @@ export default function MockAPI(props = null) {
       })
 
       server.create('dnsblocklist', {
-        URI: 'https://raw.githubusercontent.com/blocklistproject/Lists/master/ads.txt',
+        URI: 'https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/pro-onlydomains.txt',
         Enabled: true
       })
       server.create('dnsblocklist', {
-        URI: 'https://raw.githubusercontent.com/blocklistproject/Lists/master/youtube.txt',
+        URI: 'https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/social-onlydomains.txt',
         Enabled: true,
         Tags: ['focus']
       })
