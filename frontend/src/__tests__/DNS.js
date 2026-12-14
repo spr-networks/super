@@ -15,7 +15,7 @@ const setup = async () => {
 
   await waitFor(() =>
     expect(
-      screen.getAllByText(/BlockList Project/).length
+      screen.getAllByText(/HaGeZi/).length
     ).toBeGreaterThanOrEqual(5)
   )
 
@@ -35,14 +35,14 @@ describe('DNS Blocklist', () => {
     // wait fo async data
     await waitFor(() =>
       expect(
-        screen.getAllByText(/BlockList Project/).length
+        screen.getAllByText(/HaGeZi/).length
       ).toBeGreaterThanOrEqual(5)
     )
 
     //expand menu
     await waitFor(() =>
       expect(
-        screen.getAllByText(/BlockList Project/).length
+        screen.getAllByText(/HaGeZi/).length
       ).toBeGreaterThanOrEqual(5)
     )
   })
@@ -69,6 +69,50 @@ describe('DNS Blocklist', () => {
       expect(screen.getAllByText('Block Enabled').length).toBeLessThan(numEnabled)
     )*/
     
+  })
+})
+
+describe('NetAPI blocklist', () => {
+  const NETAPI = 'https://netapi.com/api2/netapi-compromised-domains-short.txt'
+  const TIF =
+    'https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/tif-onlydomains.txt'
+
+  afterEach(() => jest.restoreAllMocks())
+
+  test('is offered but off', async () => {
+    const config = await blockAPI.config()
+    expect(config.BlockLists.map((l) => l.URI)).not.toContain(NETAPI)
+
+    await setup()
+
+    expect(screen.getByText('NetAPI phishing and scam domains')).toBeTruthy()
+  })
+
+  test('blocking the malware category does not turn it on', async () => {
+    const put = jest.spyOn(blockAPI, 'putBlocklist')
+    await setup()
+
+    fireEvent.press(screen.getByLabelText('malware'))
+
+    await waitFor(() =>
+      expect(put.mock.calls.map(([item]) => item.URI)).toContain(TIF)
+    )
+    expect(put.mock.calls.map(([item]) => item.URI)).not.toContain(NETAPI)
+    const tif = put.mock.calls.find(([item]) => item.URI == TIF)[0]
+    expect(tif).toMatchObject({ Enabled: true, DontBlock: false })
+  })
+
+  test('turns on when selected on its own', async () => {
+    const put = jest.spyOn(blockAPI, 'putBlocklist')
+    await setup()
+
+    const menus = screen.getAllByRole('button', { expanded: false })
+    fireEvent.press(menus[menus.length - 1])
+    fireEvent.press(screen.getByText('Enable'))
+
+    await waitFor(() => expect(put).toHaveBeenCalled())
+    expect(put.mock.calls.map(([item]) => item.URI)).toEqual([NETAPI])
+    expect(put.mock.calls[0][0]).toMatchObject({ Enabled: true })
   })
 })
 

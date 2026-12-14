@@ -187,7 +187,10 @@ func resetInterface(interfaces []InterfaceConfig, name string, prev_type string,
 func configureInterface(interfaceType string, subType string, name string, MACRandomize bool, MACCloak bool) error {
 	Interfacesmtx.Lock()
 	defer Interfacesmtx.Unlock()
+	return configureInterfaceLocked(interfaceType, subType, name, MACRandomize, MACCloak)
+}
 
+func configureInterfaceLocked(interfaceType string, subType string, name string, MACRandomize bool, MACCloak bool) error {
 	if !isValidIface(name) {
 		return fmt.Errorf("Invalid interace name %s", name)
 	}
@@ -343,14 +346,12 @@ func getInterfacesConfiguration(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(config)
 }
 
-func updateInterfaceType(Iface string, Type string, Subtype string, Enabled bool) ([]InterfaceConfig, error) {
+func updateInterfaceTypeLocked(Iface string, Type string, Subtype string, Enabled bool) ([]InterfaceConfig, error) {
 
 	if !isValidIface(Iface) {
 		return []InterfaceConfig{}, fmt.Errorf("Invalid iface name %s", Iface)
 	}
 
-	Interfacesmtx.Lock()
-	defer Interfacesmtx.Unlock()
 	interfaces := loadInterfacesConfigLocked()
 
 	found := false

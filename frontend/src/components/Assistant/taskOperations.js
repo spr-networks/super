@@ -74,8 +74,8 @@ export const createTaskOperations = (baseOperations) => {
   })
   const definitions = [
     {
-      id: 'tasks.firewall.port_forward', label: 'Forward an external port to an internal address', menus: ['Firewall > Firewall'],
-      description: 'Prepare a reviewed TCP or UDP port forward. Require explicit protocol, external port, destination IP/port and source IP/CIDR. Ask for missing choices; do not invent all-source scope. Use 0.0.0.0/0 only if any IPv4 source is requested. No rule is applied until accepted.',
+      id: 'tasks.firewall.port_forward', label: 'Forward an external WAN port to an internal address', menus: ['Firewall > Firewall'],
+      description: 'Prepare a reviewed WAN/external TCP or UDP port forward from the internet to an internal address. NOT for LAN-to-LAN access between two local devices (use tasks.access.allow for local device-to-device SMB/445, NAS, printing, or HTTP access). Require explicit protocol, external port, destination IP/port and source IP/CIDR. Ask for missing choices; do not invent all-source scope. Use 0.0.0.0/0 only if any IPv4 source is requested. No rule is applied until accepted.',
       schema: object({ protocol: enumValue(['tcp', 'udp']), externalPort: integer({ minimum: 1, maximum: 65535 }),
         destination: string({ minLength: 2, maxLength: 64 }), destinationPort: integer({ minimum: 1, maximum: 65535 }),
         source: string({ minLength: 2, maxLength: 64 }) }, ['protocol', 'externalPort', 'destination', 'destinationPort', 'source']),

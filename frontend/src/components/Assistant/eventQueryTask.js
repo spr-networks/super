@@ -32,8 +32,8 @@ export const createEventQueryTask = baseOperations => {
   const query = baseOperations.find(op => op.id === 'monitor.events.query' && op.kind === 'read')
   if (!query) return []
   return [{ id: 'tasks.events.query', kind: 'read', task: true, domain: 'tasks', relatedDomains: ['monitor'],
-    label: 'Build or run a bounded event-log query', schema,
-    description: 'Generate a query preview or read matching stored events. Discover the exact bucket and field paths from current records first; never invent event names or infer a historical IP from a device name. Typed comparisons compile to JSONPath. Supply a relative minute window or explicit zoned start/end. User asks for syntax only: mode preview. User asks to inspect records: mode read. A returned page is not a total event count or proof of continuous collection. This never creates or changes an alert rule.',
+    label: 'Build or run a bounded event-log query (sign-ins, auth, DNS, WiFi, DHCP)', schema,
+    description: 'Generate a query preview or read matching stored event-log records (such as failed sign-ins, logins, auth failures, DNS queries, WiFi/DHCP events). Discover the exact bucket and field paths from current records first; never invent event names or infer a historical IP from a device name. Typed comparisons compile to JSONPath. Supply a relative minute window or explicit zoned start/end. User asks for syntax only: mode preview. User asks to inspect records: mode read. A returned page is not a total event count or proof of continuous collection. This never creates or changes an alert rule.',
     menus: ['Monitor > Events', 'Monitor > Alerts'], sources: ['frontend/src/components/Assistant/eventQueryTask.js', 'db/code/boltapi.go', ...(query.sources || [])],
     run: async input => {
       const origin = getApiURL(), plan = compileEventQuery(input)

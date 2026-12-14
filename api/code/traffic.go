@@ -314,12 +314,20 @@ func collectBandwithStats() {
 		}
 	}
 
+	Trafficmtx.Lock()
+	defer Trafficmtx.Unlock()
 	end := len(gTrafficHistory)
 	if end >= historyLimit {
 		end = historyLimit - 1
 	}
 	//prepend readings
 	gTrafficHistory = append([]map[string]*NetCount{readings}, gTrafficHistory[:end]...)
+}
+
+func trafficHistorySnapshot() []map[string]*NetCount {
+	Trafficmtx.Lock()
+	defer Trafficmtx.Unlock()
+	return gTrafficHistory
 }
 
 func collectIPTrafficStats() {
@@ -365,7 +373,7 @@ func trafficTimer() {
 func getTrafficHistory(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 
-	history := gTrafficHistory
+	history := trafficHistorySnapshot()
 	if minutesStr := r.URL.Query().Get("minutes"); minutesStr != "" {
 		if n, err := strconv.Atoi(minutesStr); err == nil && n > 0 {
 			if n < len(history) {

@@ -68,18 +68,16 @@ func doReloadPSKFiles() {
 
 	wpa2 := ""
 	sae := ""
-	client_deauth := []string{}
+	client_deauth := map[string]string{}
 
 	//apple downgrade workaround https://feedbackassistant.apple.com/feedback/9991042
 	downgradeWorkaround := true
 
 	for keyval, entry := range devices {
-		if entry.DeviceDisabled == true {
-			continue
-		}
-
-		if slices.Contains(entry.Policies, "disabled") {
-			client_deauth = append(client_deauth, entry.MAC)
+		if entry.DeviceDisabled == true || slices.Contains(entry.Policies, "disabled") {
+			if entry.MAC != "" {
+				client_deauth[entry.MAC] = entry.RecentIP
+			}
 			continue
 		}
 
@@ -119,6 +117,10 @@ func doReloadPSKFiles() {
 		if err := reloadHostapdPSK(iface); err != nil {
 			fmt.Println(err)
 		}
+	}
+
+	for mac, ip := range client_deauth {
+		deauthStationAtIP(mac, ip)
 	}
 
 	//if we are re-loading PSK files, update the mesh plugin to run a device sync
@@ -993,6 +995,10 @@ func applyHostapdPMF(conf map[string]interface{}, required bool) {
 func interfacePMFRequired(iface string) bool {
 	Interfacesmtx.Lock()
 	defer Interfacesmtx.Unlock()
+	return interfacePMFRequiredLocked(iface)
+}
+
+func interfacePMFRequiredLocked(iface string) bool {
 	for _, entry := range loadInterfacesConfigLocked() {
 		if entry.Name == iface {
 			return entry.PMFRequired
@@ -1001,9 +1007,7 @@ func interfacePMFRequired(iface string) bool {
 	return false
 }
 
-func setInterfacePMFRequired(iface string, required bool) error {
-	Interfacesmtx.Lock()
-	defer Interfacesmtx.Unlock()
+func setInterfacePMFRequiredLocked(iface string, required bool) error {
 	config := loadInterfacesConfigLocked()
 	for i := range config {
 		if config[i].Name == iface {
@@ -1262,20 +1266,29 @@ func hostapdUpdateConfig(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Invalid interface", 400)
 		return
 	}
-	if rustapUpdateConfigIfOwned(w, r, iface) {
-		return
-	}
-
-	conf, err := getHostapdJson(iface)
-	if err != nil {
-		http.Error(w, err.Error(), 400)
-		return
-	}
-
 	body, err := ioutil.ReadAll(r.Body)
 	if err != nil {
 		log.Printf("Error reading body: %v", err)
 		http.Error(w, "can't read body", http.StatusBadRequest)
+		return
+	}
+	r.Body = ioutil.NopCloser(bytes.NewBuffer(body))
+
+	if rustapUpdateConfigIfOwned(w, r, iface) {
+		return
+	}
+
+	Interfacesmtx.Lock()
+	locked := true
+	defer func() {
+		if locked {
+			Interfacesmtx.Unlock()
+		}
+	}()
+
+	conf, err := getHostapdJson(iface)
+	if err != nil {
+		http.Error(w, err.Error(), 400)
 		return
 	}
 
@@ -1513,7 +1526,7 @@ func hostapdUpdateConfig(w http.ResponseWriter, r *http.Request) {
 		conf["mld_ap"] = 1
 	}
 
-	pmfRequired := interfacePMFRequired(iface)
+	pmfRequired := interfacePMFRequiredLocked(iface)
 	if _, ok := newInput["Pmf_required"]; ok {
 		pmfRequired = newConf.Pmf_required
 	}
@@ -1526,7 +1539,7 @@ func hostapdUpdateConfig(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// if extra BSS is configured for the interface, enable it.
-	data = updateExtraBSS(iface, data, "")
+	data = updateExtraBSSLocked(iface, data, "")
 
 	caps, err := radioSecurityForInterface(iface)
 	if err != nil {
@@ -1558,18 +1571,16 @@ func hostapdUpdateConfig(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	// Check both links before replacing either saved config.
-	err = writeFileAtomic(getHostapdConfigPath(iface), []byte(data), 0600)
+	if mldEnabled {
+		err = writeFilePairAtomic(getHostapdConfigPath(iface), []byte(data), mloPath, []byte(mloData), 0600)
+	} else {
+		err = writeFileAtomic(getHostapdConfigPath(iface), []byte(data), 0600)
+	}
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 	if mldEnabled {
-		err = writeFileAtomic(mloPath, []byte(mloData), 0600)
-		if err != nil {
-			fmt.Println(err)
-			http.Error(w, err.Error(), 400)
-			return
-		}
 		conf["mld"] = true
 		conf["link_id"] = associationLinkID
 		conf["mld_links"] = mldLinks
@@ -1584,12 +1595,15 @@ func hostapdUpdateConfig(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if _, ok := newInput["Pmf_required"]; ok {
-		if err := setInterfacePMFRequired(iface, pmfRequired); err != nil {
+		if err := setInterfacePMFRequiredLocked(iface, pmfRequired); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
 	}
 	conf["pmf_required"] = pmfRequired
+
+	Interfacesmtx.Unlock()
+	locked = false
 
 	if !needRestart {
 		_, err = RunHostapdCommand(iface, "reload")
@@ -1786,14 +1800,15 @@ func hostapdEnableExtraBSS(w http.ResponseWriter, r *http.Request) {
 		}
 
 		writeInterfacesConfigLocked(config)
-		Interfacesmtx.Unlock()
 
 		//next, update the configuration to remove evertying after spr-gen
 		path := getHostapdConfigPath(iface)
 		data, err := ioutil.ReadFile(path)
 		if err != nil {
+			Interfacesmtx.Unlock()
 			log.Printf("Error reading hostapd conf: %v", err)
 			http.Error(w, "can't read hostapd config", http.StatusBadRequest)
+			return
 		}
 		dataString := string(data)
 		idx := strings.Index(dataString, "#spr-gen-bss")
@@ -1802,10 +1817,15 @@ func hostapdEnableExtraBSS(w http.ResponseWriter, r *http.Request) {
 
 			err = writeFileAtomic(path, []byte(dataString), 0600)
 			if err != nil {
+				Interfacesmtx.Unlock()
 				log.Printf("Error removing extrabss in new hostapd conf: %v", err)
 				http.Error(w, "can't write new hostapd config", http.StatusBadRequest)
+				return
 			}
 		}
+		Interfacesmtx.Unlock()
+
+		callSuperdRestart("", "wifid")
 		return
 	}
 
@@ -1845,14 +1865,6 @@ func hostapdEnableExtraBSS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	path := getHostapdConfigPath(iface)
-	data, err := ioutil.ReadFile(path)
-	if err != nil {
-		log.Printf("Error reading hostapd conf: %v", err)
-		http.Error(w, "can't read hostapd config", http.StatusBadRequest)
-		return
-	}
-
 	caps, err := radioSecurityForInterface(iface)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
@@ -1865,6 +1877,14 @@ func hostapdEnableExtraBSS(w http.ResponseWriter, r *http.Request) {
 	}
 
 	Interfacesmtx.Lock()
+	path := getHostapdConfigPath(iface)
+	data, err := ioutil.ReadFile(path)
+	if err != nil {
+		Interfacesmtx.Unlock()
+		log.Printf("Error reading hostapd conf: %v", err)
+		http.Error(w, "can't read hostapd config", http.StatusBadRequest)
+		return
+	}
 	config := loadInterfacesConfigLocked()
 
 	foundEntry := false
@@ -1968,28 +1988,32 @@ func hostapdResetInterface(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	rmac, cmac := getRandomizeBSSIDState(iface)
+
+	Interfacesmtx.Lock()
 	//remove the interface configuration and write a fresh one
 	path := getHostapdConfigPath(iface)
 	_, err := os.Stat(path)
 	if err == nil {
 		err = os.Rename(path, path+".bak")
 		if err != nil {
+			Interfacesmtx.Unlock()
 			http.Error(w, "Failed to rename hostapd.conf", 400)
 			return
 		}
 	}
 
-	rmac, cmac := getRandomizeBSSIDState(iface)
-
 	//with the file renamed, configureInterface will write a default config
-	if err := configureInterface("AP", "", iface, rmac, cmac); err != nil {
+	if err := configureInterfaceLocked("AP", "", iface, rmac, cmac); err != nil {
 		// Preserve the old configuration if capability discovery/reset fails.
 		if restoreErr := os.Rename(path+".bak", path); restoreErr != nil && !os.IsNotExist(restoreErr) {
 			log.Printf("Failed to restore hostapd config: %v", restoreErr)
 		}
+		Interfacesmtx.Unlock()
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	Interfacesmtx.Unlock()
 
 	//toggle will also kick off the restart
 	err = toggleInterface(iface, true)

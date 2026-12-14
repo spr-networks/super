@@ -2,6 +2,7 @@ import { getApiURL, withApiRouteGuard } from 'api'
 import network from './operations/network'
 import firewallDnsDevices from './operations/firewallDnsDevices'
 import monitorSystem from './operations/monitorSystem'
+import extendedApi from './operations/extendedApi'
 import { createTaskOperations } from './taskOperations'
 import { createPriorityTasks } from './priorityTasks'
 import { createEventQueryTask } from './eventQueryTask'
@@ -13,7 +14,7 @@ import { taskConversationOperations, knowledgeOperations } from './taskRuntime'
 import { secureTaskOperations, secureApplyOperation, beginSecureTask } from './secureTaskWorkflows'
 import { object, string, integer, array, validateInput } from './operationSchema'
 
-const baseOperations = [...network, ...firewallDnsDevices, ...monitorSystem]
+const baseOperations = [...network, ...firewallDnsDevices, ...monitorSystem, ...extendedApi]
 const observationOperations = createObservationOperations(baseOperations)
 export const UI_OPERATIONS = [...createStatusTasks([...baseOperations, ...observationOperations]), ...createTaskOperations(baseOperations), ...createPriorityTasks(baseOperations), ...observationOperations, ...createAlertTasks(baseOperations), createFamilyDnsTask(), ...createEventQueryTask(baseOperations),
   ...secureTaskOperations.filter(spec => baseOperations.some(base => base.id === spec.requiredOperation)), ...taskConversationOperations, ...knowledgeOperations, secureApplyOperation, ...baseOperations]
@@ -33,7 +34,7 @@ const canonical = (value) => Array.isArray(value) ? value.map(canonical)
   : value && typeof value === 'object' ? Object.fromEntries(Object.keys(value).sort().map((key) => [key, canonical(value[key])])) : value
 const equal = (a, b) => JSON.stringify(canonical(a)) === JSON.stringify(canonical(b))
 const router = () => typeof getApiURL === 'function' ? getApiURL() : null
-const secretKey = /^(?:password|guest_?password|passwd|psk|pskentry|passphrase|token|login_?token|access_?token|refresh_?token|private_?key|preshared_?key|secret|client_?secret|api_?key|authorization|authdata|credential|credentials|tls_?key|otp|code)$/i
+export const secretKey = /^(?:password|guest_?password|passwd|psk|pskentry|passphrase|token|login_?token|access_?token|refresh_?token|private_?key|preshared_?key|secret|client_?secret|api_?key|authorization|authdata|credential|credentials|tls_?key|otp|code)$/i
 
 export const redactOperationData = (value, depth = 0) => {
   if (depth > 20) return '[nested data omitted]'
@@ -68,22 +69,65 @@ export const operationDomains = () => [...new Set(UI_OPERATIONS.map((spec) => sp
 export const TASK_MODE_REVIEWED_OPERATIONS = new Set([
   'firewall.port_forward.delete', 'firewall.port_forward.update',
   'network.vpn.peer.remove', 'network.vpn.endpoints.change',
-  'network.pfw.route.add', 'network.pfw.route.remove', 'dns.dyndns.update',
-  'network.wifi.scan', 'network.wifi.ssid.set', 'network.wifi.radio.disable', 'network.wifi.guest.disable',
+  'network.pfw.route.add', 'network.pfw.route.remove', 'network.pfw.block.add', 'network.pfw.block.remove',
+  'dns.dyndns.update', 'dns.block.override.set', 'dns.block.override.remove', 'dns.block.list.set', 'dns.block.list.remove',
+  'dns.settings.set', 'dns.hostname.set', 'dns.hostname.remove',
+  'firewall.tls.set', 'firewall.service_port.set', 'firewall.multicast.set', 'firewall.geoblock.country.set', 'firewall.geoblock.asn.set',
+  'network.wifi.scan', 'network.wifi.ssid.set', 'network.wifi.radio.disable', 'network.wifi.radio.enable', 'network.wifi.guest.disable',
+  'network.wifi.channel.set', 'network.wifi.station.deauth',
   'network.dhcp.lease.set', 'network.dhcp.range.change',
   'network.link.wifi.open', 'network.link.wifi.profile.remove',
   'network.link.downlink.address.add', 'network.link.api.disable',
   'network.wan.monitoring.set', 'network.wan.speed.run',
-  'network.mesh.ssid.sync', 'network.mesh.otp.sync', 'network.mesh.leaf.remove', 'network.mesh.jumbo.set'
+  'network.mesh.ssid.sync', 'network.mesh.otp.sync', 'network.mesh.leaf.remove', 'network.mesh.jumbo.set',
+  'family.time.extend', 'family.time.reset', 'monitor.alerts.delete'
 ])
 export const availableInTaskMode = spec => Boolean(spec.task || spec.kind === 'read' || spec.kind === 'ui' || TASK_MODE_REVIEWED_OPERATIONS.has(spec.id))
+
+export const requiredPlatformFeatures = spec => {
+  const id = typeof spec === 'string' ? spec : spec?.id || ''
+  const req = []
+  if (id.startsWith('network.wifi.') || id.startsWith('network.link.wifi.') || id === 'tasks.devices.wifi_auth' || id === 'tasks.devices.wifi_signal' || id === 'tasks.uplink.wireless') req.push('wifi')
+  if (id.startsWith('network.uplink.ppp') || id === 'tasks.uplink.pppoe') req.push('ppp')
+  if (id.startsWith('network.vpn.') || id.startsWith('tasks.vpn.')) req.push('wireguard')
+  if (id.startsWith('network.pfw.') || id.startsWith('network.mesh.') || id === 'tasks.events.query' || id.startsWith('tasks.alerts.') || id === 'monitor.alerts.delete') req.push('plus')
+  return req
+}
+
+export const unavailableFeatureReason = (spec, context = {}) => {
+  if (!context || typeof context !== 'object') return null
+  const features = Array.isArray(context.features) ? context.features : null
+  for (const feature of requiredPlatformFeatures(spec)) {
+    if (feature === 'wifi' && (context.isWifiDisabled === true || (features && !features.includes('wifi')))) {
+      return 'Wi-Fi is disabled on this SPR router (VIRTUAL_SPR mode; /features does not include wifi).'
+    }
+    if (feature === 'ppp' && features && !features.includes('ppp')) {
+      return 'PPP uplink is not enabled on this SPR router (PPPIF is unset; /features does not include ppp).'
+    }
+    if (feature === 'wireguard' && features && !features.includes('wireguard')) {
+      return 'WireGuard VPN is not enabled on this SPR router (WIREGUARD_PORT is unset; /features does not include wireguard).'
+    }
+    if (feature === 'plus' && context.isPlusDisabled === true) {
+      return 'This operation requires SPR PLUS, which is not enabled on this router.'
+    }
+  }
+  return null
+}
+
+export const isOperationFeatureAvailable = (spec, context = {}) => !unavailableFeatureReason(spec, context)
+
+const assertFeatureAvailable = (spec, context = {}) => {
+  const reason = unavailableFeatureReason(spec, context)
+  if (reason) throw new Error(reason)
+}
 
 const searchStopWords = new Set('a an the and or of to for from on in at by with as about into is are was were be been being has have had do does did can could would should will may i me my mine we our us you your it its this that these those there please hey hi thanks thank help want need like just only also then now today currently current existing exact selected spr router settings configuration'.split(' '))
 const searchAliases = new Map([
   ['wifi', 'wireless', 'wlan'], ['vpn', 'wireguard'], ['ddns', 'dyndns', 'dynamicdns'],
   ['container', 'docker'], ['internet', 'wan'], ['policy', 'policies', 'permission', 'permissions'],
   ['family', 'parental', 'child', 'children', 'kid', 'kids'], ['guest', 'visitor'],
-  ['notification', 'notify', 'notifications', 'notifies'], ['auth', 'authentication', 'login', 'logins'],
+  ['notification', 'notify', 'notifications', 'notifies'], ['auth', 'authentication', 'login', 'logins', 'signin', 'signins'],
+  ['smb', 'cifs', 'samba', 'fileshare', 'filesharing'],
   ['modify', 'change', 'correct', 'edit', 'update'], ['remove', 'delete', 'forget'],
   ['create', 'add'], ['inspect', 'read', 'show', 'list'], ['traffic', 'packet', 'packets'],
   ['block', 'blocked', 'blocking'], ['allow', 'allowed', 'allowing'], ['rename', 'renaming'],
@@ -123,10 +167,11 @@ const searchScore = (item, query, phrase) => {
   return score
 }
 
-const rankedOperations = (search, { taskMode = false, domain, ids } = {}) => {
+const rankedOperations = (search, { taskMode = false, domain, ids, context } = {}) => {
   const phrase = String(search || '').trim().toLowerCase(), words = searchWords(phrase)
   const query = words.filter(word => searchFrequency.has(word))
   return searchIndex.filter(({ spec }) => !spec.internal && (!taskMode || availableInTaskMode(spec)) &&
+    (!context || isOperationFeatureAvailable(spec, context)) &&
     (!domain || inDomain(spec, domain)) && (!ids || ids.includes(spec.id)))
     .map(item => ({ spec: item.spec, score: phrase ? searchScore(item, query, phrase) : 0 }))
     .filter(item => !phrase || item.score > 0)
@@ -136,9 +181,9 @@ const operationDescription = ({ id, domain, kind, label, description, schema, me
   ({ id, domain, kind, label, description, inputSchema: schema, menus, route, instructions })
 
 export const INITIAL_TOOL_RETRIEVAL_LIMITS = Object.freeze({ limit: 6, maxChars: 10000 })
-export const relevantUIOperations = (userText, { taskMode = false, exclude = [], limit = INITIAL_TOOL_RETRIEVAL_LIMITS.limit, maxChars = INITIAL_TOOL_RETRIEVAL_LIMITS.maxChars } = {}) => {
+export const relevantUIOperations = (userText, { taskMode = false, exclude = [], limit = INITIAL_TOOL_RETRIEVAL_LIMITS.limit, maxChars = INITIAL_TOOL_RETRIEVAL_LIMITS.maxChars, context } = {}) => {
   if (!String(userText || '').trim()) return []
-  const ranked = rankedOperations(userText, { taskMode })
+  const ranked = rankedOperations(userText, { taskMode, context })
   const result = [], omitted = new Set(exclude)
   let characters = 0
   for (const { spec, score } of ranked.slice(0, Math.min(INITIAL_TOOL_RETRIEVAL_LIMITS.limit, limit))) {
@@ -150,13 +195,13 @@ export const relevantUIOperations = (userText, { taskMode = false, exclude = [],
   return result
 }
 
-export const describeUIOperations = (input = {}, { taskMode = false } = {}) => {
+export const describeUIOperations = (input = {}, { taskMode = false, context } = {}) => {
   validateInput(input, object({ domain: string(), search: string(), ids: array(string()), cursor: integer({ minimum: 0 }), limit: integer({ minimum: 1, maximum: 20 }) }))
   const domains = operationDomains(), requestedDomain = input.domain?.trim().toLowerCase()
   const domain = domains.some(item => item.domain === requestedDomain) ? requestedDomain : undefined
-  let matches = rankedOperations(input.search, { taskMode, domain, ids: input.ids }), domainFallback = Boolean(requestedDomain && !domain)
+  let matches = rankedOperations(input.search, { taskMode, domain, ids: input.ids, context }), domainFallback = Boolean(requestedDomain && !domain)
   if (!matches.length && domain && input.search && !input.ids) {
-    matches = rankedOperations(input.search, { taskMode }); domainFallback = matches.length > 0
+    matches = rankedOperations(input.search, { taskMode, context }); domainFallback = matches.length > 0
   }
   const offset = input.cursor || 0
   const limit = input.limit || 8
@@ -178,6 +223,7 @@ const checked = (id, input, kind) => {
 
 export const readUIOperation = async (id, input = {}, context = {}) => {
   const spec = checked(id, input, 'read')
+  assertFeatureAvailable(spec, context)
   let timer
   const result = await Promise.race([
     Promise.resolve().then(() => spec.run(clone(input), context)),
@@ -186,8 +232,9 @@ export const readUIOperation = async (id, input = {}, context = {}) => {
   return { operation: id, observedAt: new Date().toISOString(), data: boundedOperationData(publicData(spec, result)) }
 }
 
-export const uiOperationHandoff = (id, input = {}) => {
+export const uiOperationHandoff = (id, input = {}, context = {}) => {
   const spec = checked(id, input, 'ui')
+  assertFeatureAvailable(spec, context)
   if (spec.managedWorkflow) return beginSecureTask(id, input)
   return { operation: id, label: spec.label, route: spec.route, instructions: spec.instructions || spec.description, input: publicData(spec, input), applied: false }
 }
@@ -196,6 +243,7 @@ export const prepareUIOperation = async (proposal, context = {}) => {
   validateInput(proposal, object({ operationId: string(), input: object({}, [], { additionalProperties: true }), reason: string({ maxLength: 512 }) }, ['operationId', 'input']))
   const { operationId, input } = proposal
   const spec = checked(operationId, input, 'write')
+  assertFeatureAvailable(spec, context)
   const origin = router()
   const before = clone(await spec.snapshot(clone(input), context))
   const after = clone(await spec.project(clone(input), clone(before), context))

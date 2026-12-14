@@ -105,7 +105,7 @@ export default class DNSAddBlocklist extends React.Component {
               <Link
                 color="$muted500"
                 isExternal
-                href="https://github.com/blocklistproject/Lists"
+                href="https://github.com/hagezi/dns-blocklists"
               >
                 <LinkText size="sm">and here</LinkText>
               </Link>

@@ -122,10 +122,10 @@ else
 	TOKEN=$(cat "$SPR_DIR/configs/auth/auth_tokens.json" | jq -r '.[0].Token')
 fi
 
-# dns block. default: hosts,ads
-# example, run with: DNS_BLOCK="hosts,malware,facebook,redirect"
+# dns block. default: hosts,pro
+# example, run with: DNS_BLOCK="hosts,pro,tif,social"
 if [ -z "$DNS_BLOCK" ]; then
-	DNS_BLOCK="hosts,ads"
+	DNS_BLOCK="hosts,pro"
 fi
 
 if [ ! -z "$DNS_BLOCK" ] && [ -z $SKIP_DNS_BLOCK ]; then
@@ -137,7 +137,7 @@ if [ ! -z "$DNS_BLOCK" ] && [ -z $SKIP_DNS_BLOCK ]; then
                 if [ "$f" == "hosts" ]; then
                         urls+=("https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts")
                 else
-                        urls+=( "https://raw.githubusercontent.com/blocklistproject/Lists/master/${f}.txt" )
+                        urls+=( "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/${f}-onlydomains.txt" )
                 fi
         done
         IFS=$_IFS

@@ -93,6 +93,83 @@ var gGeoConfig = GeoBlockConfig{
 }
 var gGeoStatus = GeoBlockStatus{}
 var gGeoRefreshMtx sync.Mutex
+var gGeoRetry refreshRetry
+var gGeoRefreshRequests = newRefreshCoalescer(func() { geoBlockRefresh() })
+
+type refreshRetry struct {
+	lastAttempt time.Time
+	delay       time.Duration
+}
+
+func (r *refreshRetry) failed(now time.Time, max time.Duration) {
+	r.lastAttempt = now
+	if r.delay == 0 {
+		r.delay = time.Minute
+	} else {
+		r.delay *= 2
+	}
+	if r.delay > max {
+		r.delay = max
+	}
+}
+
+func (r *refreshRetry) succeeded(now time.Time) {
+	r.lastAttempt = now
+	r.delay = 0
+}
+
+func (r *refreshRetry) due(now time.Time) bool {
+	return now.Sub(r.lastAttempt) >= r.delay
+}
+
+type refreshCoalescer struct {
+	once    sync.Once
+	pending chan struct{}
+	run     func()
+}
+
+func newRefreshCoalescer(run func()) *refreshCoalescer {
+	return &refreshCoalescer{pending: make(chan struct{}, 1), run: run}
+}
+
+func (c *refreshCoalescer) request() {
+	c.once.Do(func() {
+		go func() {
+			for range c.pending {
+				c.run()
+			}
+		}()
+	})
+	select {
+	case c.pending <- struct{}{}:
+	default:
+	}
+}
+
+func geoBlockSourcesFailed(sources []GeoBlockSource) bool {
+	for _, source := range sources {
+		if source.Error != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func commitGeoBlockStatus(status GeoBlockStatus, refresh time.Duration, keepRanges bool) GeoBlockStatus {
+	gGeoMtx.Lock()
+	defer gGeoMtx.Unlock()
+	if keepRanges {
+		status.RangesProgrammed = gGeoStatus.RangesProgrammed
+	}
+	if geoBlockSourcesFailed(status.Sources) {
+		status.LastRefresh = gGeoStatus.LastRefresh
+		gGeoRetry.failed(time.Now(), refresh)
+	} else {
+		gGeoRetry.succeeded(time.Now())
+	}
+	gGeoStatus = status
+	return status
+}
 
 func loadGeoBlockConfig() {
 	gGeoMtx.Lock()
@@ -465,6 +542,7 @@ func geoBlockRefresh() GeoBlockStatus {
 
 	config := geoBlockConfigCopy()
 	now := time.Now().UTC().Format(time.RFC3339)
+	refresh := time.Duration(config.RefreshSeconds) * time.Second
 	routeCount, routeSource := refreshGeoRoute(config)
 
 	if !config.Enabled {
@@ -473,10 +551,7 @@ func geoBlockRefresh() GeoBlockStatus {
 		if routeSource.Type != "" {
 			status.Sources = append(status.Sources, routeSource)
 		}
-		gGeoMtx.Lock()
-		gGeoStatus = status
-		gGeoMtx.Unlock()
-		return status
+		return commitGeoBlockStatus(status, refresh, false)
 	}
 
 	sources := []GeoBlockSource{}
@@ -560,11 +635,7 @@ func geoBlockRefresh() GeoBlockStatus {
 			}
 		}
 		if anyError {
-			gGeoMtx.Lock()
-			status.RangesProgrammed = gGeoStatus.RangesProgrammed
-			gGeoStatus = status
-			gGeoMtx.Unlock()
-			return status
+			return commitGeoBlockStatus(status, refresh, true)
 		}
 	}
 
@@ -575,12 +646,14 @@ func geoBlockRefresh() GeoBlockStatus {
 		status.Sources = append(status.Sources,
 			GeoBlockSource{Type: "nft", Key: gGeoBlockSetName, Error: err.Error()})
 	} else {
-		saveGeoBlockCache(geoBlockCache{LastRefresh: now, Ranges: merged, Sources: sources})
+		cacheStamp := now
+		if geoBlockSourcesFailed(sources) {
+			cacheStamp = ""
+		}
+		saveGeoBlockCache(geoBlockCache{LastRefresh: cacheStamp, Ranges: merged, Sources: sources})
 	}
 
-	gGeoMtx.Lock()
-	gGeoStatus = status
-	gGeoMtx.Unlock()
+	status = commitGeoBlockStatus(status, refresh, false)
 
 	SprbusPublish("firewall:geo_block:refresh", status)
 
@@ -625,6 +698,7 @@ func geoBlockTicker() {
 
 		gGeoMtx.Lock()
 		lastRefresh := gGeoStatus.LastRefresh
+		retryDue := gGeoRetry.due(time.Now())
 		gGeoMtx.Unlock()
 
 		stale := true
@@ -634,7 +708,7 @@ func geoBlockTicker() {
 			}
 		}
 
-		if stale {
+		if stale && retryDue {
 			geoBlockRefresh()
 		}
 	}
@@ -726,7 +800,7 @@ func geoBlockConfigHandler(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		go geoBlockRefresh()
+		gGeoRefreshRequests.request()
 	}
 
 	w.Header().Set("Content-Type", "application/json")
@@ -774,7 +848,7 @@ func geoBlockCountryHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	go geoBlockRefresh()
+	gGeoRefreshRequests.request()
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(geoBlockConfigCopy())
@@ -813,7 +887,7 @@ func geoBlockASNHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	go geoBlockRefresh()
+	gGeoRefreshRequests.request()
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(geoBlockConfigCopy())

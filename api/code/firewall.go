@@ -206,6 +206,7 @@ var gFirewallConfig = FirewallConfig{[]ForwardingRule{}, []BlockRule{}, []Output
 
 // IP -> Iface map
 var gIfaceMap = map[string]string{}
+var gIfaceMapMtx sync.Mutex
 
 var WireguardSocketPath = TEST_PREFIX + "/state/plugins/wireguard/wireguard_plugin"
 var BASE_READY = TEST_PREFIX + "/state/base/ready"
@@ -1350,6 +1351,37 @@ func applyDNSPassthru(device DeviceEntry) {
 	}
 }
 
+func removeUnusedIPAccess(devices map[string]DeviceEntry, IP string) {
+	if IP == "" {
+		return
+	}
+	for _, d := range devices {
+		if d.RecentIP == IP {
+			return
+		}
+	}
+
+	if hasPrivateUpstreamAccess(IP) {
+		removePrivateUpstreamAccess(IP)
+	}
+	if hasDNSPassthru(IP) {
+		removeDNSPassthru(IP)
+	}
+	if hasNoAPIAccess(IP) {
+		removeNoAPIAccess(IP)
+	}
+
+	FWmtx.Lock()
+	for _, e := range gFirewallConfig.Endpoints {
+		if hasFirewallDeviceEndpointEntry(IP, e) {
+			deleteDeviceEndpointEntry(IP, e)
+		}
+	}
+	FWmtx.Unlock()
+
+	clearConntrackSrcIP(IP)
+}
+
 func applyBuiltinTagFirewallRules() {
 	devices := readDevicesSnapshot()
 
@@ -1392,6 +1424,16 @@ func refreshDeviceGroupsAndPolicy(devices map[string]DeviceEntry, groups []Group
 		clearConntrackSrcIP(ipv4)
 	}
 
+	exists := true
+	if dev.MAC != "" {
+		_, exists = devices[dev.MAC]
+	} else if dev.WGPubKey != "" {
+		_, exists = devices[dev.WGPubKey]
+	}
+	if !exists {
+		removeUnusedIPAccess(devices, ipv4)
+	}
+
 	//the most recent DHCP interface is authoritative; the dhcp_access lookup
 	//below is ambiguous when stale entries exist for a moved device
 	ifname = dev.DHCPLastInterface
@@ -1421,14 +1463,8 @@ func refreshDeviceGroupsAndPolicy(devices map[string]DeviceEntry, groups []Group
 		return
 	}
 
-	if dev.MAC != "" {
-		if _, exists := devices[dev.MAC]; !exists {
-			return
-		}
-	} else if dev.WGPubKey != "" {
-		if _, exists := devices[dev.WGPubKey]; !exists {
-			return
-		}
+	if !exists {
+		return
 	}
 	if !device_disabled {
 		//add this MAC and IP to the ethernet filter. wg is a no-op
@@ -1951,15 +1987,15 @@ func CIDRorIP(IP string) error {
 }
 
 func modifyForwardRules(w http.ResponseWriter, r *http.Request) {
-	FWmtx.Lock()
-	defer FWmtx.Unlock()
-
 	fwd := ForwardingRule{}
 	err := json.NewDecoder(r.Body).Decode(&fwd)
 	if err != nil {
 		http.Error(w, err.Error(), 400)
 		return
 	}
+
+	FWmtx.Lock()
+	defer FWmtx.Unlock()
 
 	if fwd.Protocol != "tcp" && fwd.Protocol != "udp" {
 		http.Error(w, "Invalid protocol", 400)
@@ -2009,15 +2045,15 @@ func modifyForwardRules(w http.ResponseWriter, r *http.Request) {
 }
 
 func blockIP(w http.ResponseWriter, r *http.Request) {
-	FWmtx.Lock()
-	defer FWmtx.Unlock()
-
 	br := BlockRule{}
 	err := json.NewDecoder(r.Body).Decode(&br)
 	if err != nil {
 		http.Error(w, err.Error(), 400)
 		return
 	}
+
+	FWmtx.Lock()
+	defer FWmtx.Unlock()
 
 	if br.Protocol != "tcp" && br.Protocol != "udp" {
 		http.Error(w, "Invalid protocol", 400)
@@ -2054,15 +2090,15 @@ func blockIP(w http.ResponseWriter, r *http.Request) {
 }
 
 func blockOutputIP(w http.ResponseWriter, r *http.Request) {
-	FWmtx.Lock()
-	defer FWmtx.Unlock()
-
 	br := OutputBlockRule{}
 	err := json.NewDecoder(r.Body).Decode(&br)
 	if err != nil {
 		http.Error(w, err.Error(), 400)
 		return
 	}
+
+	FWmtx.Lock()
+	defer FWmtx.Unlock()
 
 	if br.Protocol != "tcp" && br.Protocol != "udp" {
 		http.Error(w, "Invalid protocol", 400)
@@ -2099,15 +2135,15 @@ func blockOutputIP(w http.ResponseWriter, r *http.Request) {
 }
 
 func blockForwardingIP(w http.ResponseWriter, r *http.Request) {
-	FWmtx.Lock()
-	defer FWmtx.Unlock()
-
 	br := ForwardingBlockRule{}
 	err := json.NewDecoder(r.Body).Decode(&br)
 	if err != nil {
 		http.Error(w, err.Error(), 400)
 		return
 	}
+
+	FWmtx.Lock()
+	defer FWmtx.Unlock()
 
 	if br.Protocol != "tcp" && br.Protocol != "udp" {
 		http.Error(w, "Invalid protocol", 400)
@@ -2155,15 +2191,15 @@ func blockForwardingIP(w http.ResponseWriter, r *http.Request) {
 }
 
 func modifyServicePort(w http.ResponseWriter, r *http.Request) {
-	FWmtx.Lock()
-	defer FWmtx.Unlock()
-
 	port := ServicePort{}
 	err := json.NewDecoder(r.Body).Decode(&port)
 	if err != nil {
 		http.Error(w, err.Error(), 400)
 		return
 	}
+
+	FWmtx.Lock()
+	defer FWmtx.Unlock()
 
 	//only TCP/UDP supported for now
 	if port.Protocol != "tcp" && port.Protocol != "udp" {
@@ -2227,9 +2263,6 @@ func modifyServicePort(w http.ResponseWriter, r *http.Request) {
 }
 
 func modifyIcmp(w http.ResponseWriter, r *http.Request) {
-	FWmtx.Lock()
-	defer FWmtx.Unlock()
-
 	type IcmpOptions struct {
 		PingLan bool
 		PingWan bool
@@ -2242,6 +2275,9 @@ func modifyIcmp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	FWmtx.Lock()
+	defer FWmtx.Unlock()
+
 	gFirewallConfig.PingLan = options.PingLan
 	gFirewallConfig.PingWan = options.PingWan
 	saveFirewallRulesLocked()
@@ -2251,15 +2287,15 @@ func modifyIcmp(w http.ResponseWriter, r *http.Request) {
 }
 
 func modifyMulticast(w http.ResponseWriter, r *http.Request) {
-	FWmtx.Lock()
-	defer FWmtx.Unlock()
-
 	port := MulticastPort{}
 	err := json.NewDecoder(r.Body).Decode(&port)
 	if err != nil {
 		http.Error(w, err.Error(), 400)
 		return
 	}
+
+	FWmtx.Lock()
+	defer FWmtx.Unlock()
 
 	// Validate port (multicast ports should be single ports only)
 	if port.Port == "" {
@@ -2319,15 +2355,15 @@ They affect firewall policy when a device and an endpoint share a tag,
 that device is permitted to access the endpoint.
 */
 func modifyEndpoint(w http.ResponseWriter, r *http.Request) {
-	FWmtx.Lock()
-	defer FWmtx.Unlock()
-
 	endpoint := Endpoint{}
 	err := json.NewDecoder(r.Body).Decode(&endpoint)
 	if err != nil {
 		http.Error(w, err.Error(), 400)
 		return
 	}
+
+	FWmtx.Lock()
+	defer FWmtx.Unlock()
 
 	if endpoint.RuleName == "" {
 		http.Error(w, "Invalid endpoint name", 400)
@@ -3212,15 +3248,23 @@ The multicast proxy depends on this for applying tags to broadcasts.
 */
 func updateIfaceMap(ifaceMap map[string]string) {
 	file, _ := json.MarshalIndent(ifaceMap, "", " ")
-	err := ioutil.WriteFile(PublicIfaceMapFile, file, 0600)
+	err := writeFileAtomic(PublicIfaceMapFile, file, 0600)
 	if err == nil {
+		gIfaceMapMtx.Lock()
 		gIfaceMap = ifaceMap
+		gIfaceMapMtx.Unlock()
 	}
+}
+
+func currentIfaceMap() map[string]string {
+	gIfaceMapMtx.Lock()
+	defer gIfaceMapMtx.Unlock()
+	return gIfaceMap
 }
 
 func ipIfaceMappings(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(gIfaceMap)
+	json.NewEncoder(w).Encode(currentIfaceMap())
 }
 
 func getPhysicalInterfaces() []string {
@@ -3322,8 +3366,7 @@ func updateAddr(Router string, Ifname string) {
 	exec.Command("ip", "addr", "add", Router+"/30", "dev", Ifname).Run()
 }
 
-func establishDevice(devices map[string]DeviceEntry, groups []GroupEntry,
-	entry DeviceEntry, new_iface, established_route_device, routeIP, router string) {
+func establishDevice(entry DeviceEntry, new_iface, established_route_device, routeIP, router string) {
 
 	// too noisy
 	//log.Println("flushing route and vmaps ", entry.MAC, entry.RecentIP, "`", established_route_device, "`", new_iface)
@@ -3372,18 +3415,35 @@ func establishDevice(devices map[string]DeviceEntry, groups []GroupEntry,
 		return
 	}
 
-	//add this MAC and IP to the ethernet filter. wg will be a no-op
-	addVerdictMac(entry.RecentIP, entry.MAC, new_iface, "ethernet_filter", "return")
-
 	Groupsmtx.Lock()
 	defer Groupsmtx.Unlock()
 	Devicesmtx.Lock()
 	defer Devicesmtx.Unlock()
+	FWmtx.Lock()
+	defer FWmtx.Unlock()
 
-	populateVmapEntries(devices, groups, entry.RecentIP, entry.MAC, new_iface, entry.WGPubKey, entry.DNSCustom)
+	devices := getDevicesJson()
+	groups := getGroupsJson()
+
+	key := entry.MAC
+	if key == "" {
+		key = entry.WGPubKey
+	}
+	current, exists := devices[key]
+	if key == "" || !exists || current.RecentIP != entry.RecentIP {
+		return
+	}
+	if slices.Contains(current.Policies, "disabled") || slices.Contains(current.Policies, "quarantine") || current.DeviceDisabled {
+		return
+	}
+
+	//add this MAC and IP to the ethernet filter. wg will be a no-op
+	addVerdictMac(current.RecentIP, current.MAC, new_iface, "ethernet_filter", "return")
+
+	populateVmapEntries(devices, groups, current.RecentIP, current.MAC, new_iface, current.WGPubKey, current.DNSCustom)
 
 	//apply the tags
-	applyEndpointRules(entry)
+	applyEndpointRules(current)
 }
 
 var gPreviousVpnPeers = []string{}
@@ -3690,12 +3750,12 @@ func dynamicRouteLoop() {
 
 				routeIPString := routeIP + "/30"
 
-				establishDevice(devices, groups, entry, new_iface, established_route_device, routeIPString, routerIP)
+				establishDevice(entry, new_iface, established_route_device, routeIPString, routerIP)
 			}
 
 			//all devices processed, now update the iface mapping
 			//newIfaceMap[entry.RecentIP] = new_iface
-			if !stringMapsAreEqual(newIfaceMap, gIfaceMap) {
+			if !stringMapsAreEqual(newIfaceMap, currentIfaceMap()) {
 				updateIfaceMap(newIfaceMap)
 			}
 
@@ -3785,15 +3845,15 @@ func updateSystemDNSRedirectRule(targetIP string) error {
 }
 
 func systemDNSOverride(w http.ResponseWriter, r *http.Request) {
-	FWmtx.Lock()
-	defer FWmtx.Unlock()
-
 	dns := ""
 	err := json.NewDecoder(r.Body).Decode(&dns)
 	if err != nil {
 		http.Error(w, err.Error(), 400)
 		return
 	}
+
+	FWmtx.Lock()
+	defer FWmtx.Unlock()
 
 	if dns != "" {
 		ip := net.ParseIP(dns)

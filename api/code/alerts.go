@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -158,11 +159,27 @@ func loadAlertsConfig() {
 	if err != nil {
 		log.Println(err)
 	} else {
-		err = json.Unmarshal(data, &gAlertsConfig)
+		loaded := []AlertSetting{}
+		err = json.Unmarshal(data, &loaded)
 		if err != nil {
 			log.Println(err)
+		} else {
+			gAlertsConfig = loaded
 		}
 	}
+}
+
+func cloneAlertSettings(settings []AlertSetting) []AlertSetting {
+	out := make([]AlertSetting, len(settings))
+	for i, setting := range settings {
+		out[i] = setting
+		out[i].Conditions = slices.Clone(setting.Conditions)
+		out[i].Actions = slices.Clone(setting.Actions)
+		for j := range out[i].Actions {
+			out[i].Actions[j].GrabFields = slices.Clone(out[i].Actions[j].GrabFields)
+		}
+	}
+	return out
 }
 
 func saveAlertsConfig() {
@@ -451,7 +468,7 @@ func alertsMobileProxySettings(w http.ResponseWriter, r *http.Request) {
 	defer ProxySettingsmtx.Unlock()
 
 	if r.Method == http.MethodGet {
-		loadAlertsConfig()
+		loadMobileProxySettings()
 	} else {
 		setting := MobileAlertProxySettings{}
 		err := json.NewDecoder(r.Body).Decode(&setting)
@@ -468,16 +485,19 @@ func alertsMobileProxySettings(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(gMobileAlertProxySettings)
 }
 
-func APNSNotify(msg_type string, data string) {
-	AlertDevicesmtx.RLock()
-	defer AlertDevicesmtx.RUnlock()
-	ProxySettingsmtx.RLock()
-	defer ProxySettingsmtx.RUnlock()
+func currentMobileProxySettings() MobileAlertProxySettings {
+	ProxySettingsmtx.Lock()
+	defer ProxySettingsmtx.Unlock()
+	loadMobileProxySettings()
+	return gMobileAlertProxySettings
+}
 
+func APNSNotify(msg_type string, data string) {
+	AlertDevicesmtx.Lock()
 	loadAlertDevices()
 
 	//cleanup devices not active in the last month
-	devices := gAlertDevices[:0]
+	devices := []AlertDevice{}
 	for _, entry := range gAlertDevices {
 		if entry.LastActive.After(time.Now().AddDate(0, -1, 0)) {
 			devices = append(devices, entry)
@@ -485,12 +505,14 @@ func APNSNotify(msg_type string, data string) {
 	}
 
 	if len(devices) != len(gAlertDevices) {
-		gAlertDevices = devices
+		gAlertDevices = slices.Clone(devices)
 		saveAlertDevices()
 	}
+	AlertDevicesmtx.Unlock()
 
-	for _, entry := range gAlertDevices {
-		err := sendDeviceAlertLocked(entry, msg_type, data)
+	settings := currentMobileProxySettings()
+	for _, entry := range devices {
+		err := sendDeviceAlert(entry, settings, msg_type, data)
 		if err != nil {
 			log.Println("Failed to send event", err, "to", entry.DeviceId)
 		}
@@ -507,22 +529,25 @@ func sendDeviceAlertByToken(deviceToken string, title string, message string) er
 		       the device will also have a .LastActive set, see struct
 		       checks if device have logged in within 1 month
 	*/
-	AlertDevicesmtx.RLock()
-	defer AlertDevicesmtx.RUnlock()
-
-	ProxySettingsmtx.RLock()
-	defer ProxySettingsmtx.RUnlock()
-
+	AlertDevicesmtx.Lock()
 	loadAlertDevices()
 
+	device := AlertDevice{}
+	found := false
 	for _, entry := range gAlertDevices {
 		//TODO also have a id for the device here
 		if entry.DeviceToken == deviceToken {
-			return sendDeviceAlertLocked(entry, title, message)
+			device = entry
+			found = true
+			break
 		}
 	}
+	AlertDevicesmtx.Unlock()
 
-	return fmt.Errorf("could not find device %s", deviceToken)
+	if !found {
+		return fmt.Errorf("could not find device %s", deviceToken)
+	}
+	return sendDeviceAlert(device, currentMobileProxySettings(), title, message)
 }
 
 /*
@@ -530,10 +555,8 @@ NOTE if device have a PublicKey title is ignored and message need to be a
 json blob of alert, example: {Title: "", Body: ""}
 PLAIN category is not used.
 */
-func sendDeviceAlertLocked(device AlertDevice, title string, message string) error {
-	loadMobileProxySettings()
-
-	if gMobileAlertProxySettings.Disabled {
+func sendDeviceAlert(device AlertDevice, settings MobileAlertProxySettings, title string, message string) error {
+	if settings.Disabled {
 		//disabled, do not send
 		return nil
 	}
@@ -541,8 +564,8 @@ func sendDeviceAlertLocked(device AlertDevice, title string, message string) err
 	//TODO read from settings, will change to https://notifications.supernetworks.org
 	proxyUrl := "https://notifications.supernetworks.org"
 	//grab APNSDomain when enabled
-	if gMobileAlertProxySettings.APNSDomain != "" {
-		proxyUrl = gMobileAlertProxySettings.APNSDomain
+	if settings.APNSDomain != "" {
+		proxyUrl = settings.APNSDomain
 	}
 
 	if device.DeviceId == "" {
@@ -791,7 +814,7 @@ func anyAlertRuleMatches(topic string) bool {
 
 func processEventAlerts(notifyChan chan<- Alert, storeChan chan<- Alert, topic string, event interface{}) {
 	AlertSettingsmtx.RLock()
-	rules := append([]AlertSetting(nil), gAlertsConfig...)
+	rules := cloneAlertSettings(gAlertsConfig)
 	AlertSettingsmtx.RUnlock()
 
 	for _, rule := range rules {

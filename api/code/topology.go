@@ -184,7 +184,7 @@ func stationCaps(station map[string]string) []string {
 // ARP can't tell us this — SPR seeds permanent entries, so they never reflect liveness.
 func getRecentlyActiveIPs(minutes int) map[string]bool {
 	active := map[string]bool{}
-	history := gTrafficHistory
+	history := trafficHistorySnapshot()
 	if len(history) == 0 {
 		return active
 	}

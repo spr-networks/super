@@ -60,6 +60,15 @@ import { applyPipes, cliHistory, completeCli, describeOperation, helpFor, helpTe
 import Alerts from 'views/Alerts'
 import { taskReceipt, receiptForReview, receiptForApplied } from 'components/Assistant/taskRuntime'
 import {
+  clearRecording,
+  downloadRecording,
+  rateTurn,
+  recordedTurn,
+  recordedTurns,
+  recordTurn,
+  startRecordingSession
+} from 'components/Assistant/sessionRecorder'
+import {
   runUIAssistantTurn,
   UI_CHAT_SYSTEM_PROMPT as CHAT_SYSTEM_PROMPT,
   UI_ASSISTANT_SYSTEM_PROMPT as SYSTEM_PROMPT
@@ -86,6 +95,7 @@ const CHAT_PROMPT_STORAGE_KEY = 'spr-assistant/chat-system-prompt-v3'
 const MODEL_STORAGE_KEY = 'spr-assistant/model-v1'
 const CONTEXT_STORAGE_KEY = 'spr-assistant/context-tokens-v1'
 const TERMINAL_STORAGE_KEY = 'spr-assistant/terminal-v1'
+const RECORDING_STORAGE_KEY = 'spr-assistant/debug-recording-v1'
 
 const storedValue = (key, fallback) => {
   try {
@@ -200,6 +210,59 @@ const AlertsEmbed = () => {
   )
 }
 
+const VERDICT_CHOICES = [
+  ['yes', 'Yes'],
+  ['maybe', 'Maybe'],
+  ['no', 'No']
+]
+
+export const TurnFeedback = ({ turnId }) => {
+  const turn = recordedTurn(turnId)
+  const [verdict, setVerdict] = useState(turn?.verdict || null)
+  const [note, setNote] = useState(turn?.note || '')
+  if (!turn) return null
+
+  return (
+    <VStack space="xs" testID="assistant-turn-feedback">
+      <HStack space="sm" alignItems="center" flexWrap="wrap">
+        <Text size="xs" color="$textLight600" sx={{ _dark: { color: '$textDark400' } }}>
+          Did this task succeed?
+        </Text>
+        {VERDICT_CHOICES.map(([value, label]) => (
+          <Button
+            key={value}
+            size="xs"
+            variant={verdict === value ? 'solid' : 'outline'}
+            action={verdict === value ? 'primary' : 'secondary'}
+            onPress={() => {
+              setVerdict(value)
+              rateTurn(turnId, { verdict: value })
+            }}
+            role="radio"
+            accessibilityState={{ selected: verdict === value }}
+            accessibilityLabel={`Task succeeded: ${label}`}
+          >
+            <ButtonText>{label}</ButtonText>
+          </Button>
+        ))}
+      </HStack>
+      {verdict === 'maybe' || verdict === 'no' ? (
+        <Textarea minHeight={88}>
+          <TextareaInput
+            value={note}
+            onChangeText={(text) => {
+              setNote(text)
+              rateTurn(turnId, { note: text })
+            }}
+            placeholder="Optional: what did you expect to happen instead?"
+            aria-label="What did you expect instead"
+          />
+        </Textarea>
+      ) : null}
+    </VStack>
+  )
+}
+
 export const ChatBubble = ({ message }) => {
   const isUser = message.role === 'user'
   const [showRaw, setShowRaw] = useState(false)
@@ -242,6 +305,7 @@ export const ChatBubble = ({ message }) => {
 
       {!isUser && message.view === 'alerts' ? <AlertsEmbed /> : null}
       {!isUser && message.devices?.length ? <DeviceCards devices={message.devices} /> : null}
+      {!isUser && message.recordingTurnId ? <TurnFeedback turnId={message.recordingTurnId} /> : null}
 
       {!isUser && rawGenerations.length ? (
         <VStack space="xs">
@@ -654,6 +718,9 @@ const Assistant = () => {
   const [input, setInput] = useState('')
   const [isThinking, setIsThinking] = useState(engineMemory.busy)
   const [terminalMode, setTerminalMode] = useState(() => storedValue(TERMINAL_STORAGE_KEY, '') !== 'off')
+  const [recordingOn, setRecordingOn] = useState(() => storedValue(RECORDING_STORAGE_KEY, '') === 'on')
+  const [recordedCount, setRecordedCount] = useState(() => recordedTurns().length)
+  const recordingTurnRef = useRef(null)
   const [commandBusy, setCommandBusy] = useState('')
   const navigateRef = useRef(null)
   const [cliNames, setCliNames] = useState({ devices: [], groups: [], tags: [] })
@@ -787,7 +854,8 @@ const Assistant = () => {
         devices,
         view,
         note,
-        tone
+        tone,
+        recordingTurnId: role === 'assistant' ? recordingTurnRef.current : null
       }
     ])
     setTimeout(() => scrollRef.current?.scrollToEnd?.({ animated: true }), 0)
@@ -942,7 +1010,12 @@ const Assistant = () => {
     setCanContinueTask(false)
 
     const operationContext = {
-      isPlusDisabled: appContext.isFeaturesInitialized ? appContext.isPlusDisabled : undefined,
+      ...(appContext.isFeaturesInitialized ? {
+        features: appContext.features,
+        isWifiDisabled: appContext.isWifiDisabled,
+        isPlusDisabled: appContext.isPlusDisabled,
+        isMeshNode: appContext.isMeshNode
+      } : {}),
       ui: { assistantState: () => ({ modelId: loadedModelKey, contextWindow: loadedContextTokens, loadStatus: loadState, lastError: lastAssistantError }) }
     }
 
@@ -963,10 +1036,20 @@ const Assistant = () => {
     const cardsFor = async (sources, texts) => {
       try { return referencedDevices(await appContext.getDevices(), sources, [userText]) } catch (error) { return [] }
     }
+    const turnRecording = recordingOn && engineRef.current ? recordTurn({
+      engine: engineRef.current,
+      userText,
+      modelUserText,
+      history,
+      context: operationContext,
+      taskMode: true,
+      model: { key: loadedModelKey, contextTokens: loadedContextTokens }
+    }) : null
+    recordingTurnRef.current = turnRecording?.id || null
     try {
       const response = await runUIAssistantTurn({
         taskMode: true,
-        engine: engineRef.current,
+        engine: turnRecording ? turnRecording.engine : engineRef.current,
         history,
         userText: modelUserText,
         readLegacy: executeReadTool,
@@ -975,6 +1058,7 @@ const Assistant = () => {
         systemPrompt,
         chatSystemPrompt
       })
+      turnRecording?.finish(response)
 
       if (response.kind === 'proposal') {
         const preparedProposal = response.preparedProposal || await prepareProposal(response.proposal, operationContext)
@@ -1014,6 +1098,7 @@ const Assistant = () => {
         )
       }
     } catch (error) {
+      turnRecording?.fail(error)
       setLastAssistantError(error?.message || String(error))
       if (error.rawGenerations?.length) {
         addMessage(
@@ -1037,6 +1122,8 @@ const Assistant = () => {
         error?.message || String(error)
       )
     } finally {
+      recordingTurnRef.current = null
+      if (turnRecording) setRecordedCount(recordedTurns().length)
       setApiRequestObserver(null)
       setApiReadCache(false)
       if (streamingEngine) streamingEngine.onStream = null
@@ -1163,6 +1250,23 @@ const Assistant = () => {
     saveStoredValue(TERMINAL_STORAGE_KEY, next ? 'on' : 'off')
   }
 
+  const toggleRecording = () => {
+    const next = !recordingOn
+    setRecordingOn(next)
+    saveStoredValue(RECORDING_STORAGE_KEY, next ? 'on' : 'off')
+    if (next) startRecordingSession()
+  }
+
+  const downloadRecordedSessions = () =>
+    downloadRecording().catch((error) =>
+      alertContext.error('Recording download failed', error?.message || String(error))
+    )
+
+  const clearRecordedSessions = () => {
+    clearRecording()
+    setRecordedCount(0)
+  }
+
   useEffect(() => {
     if (!asked || !isReady || isThinking || isApplying || engineMemory.busy) return
     setAsked('')
@@ -1217,6 +1321,7 @@ const Assistant = () => {
 
   const resetChat = async () => {
     discardUIOperation(pendingProposal)
+    startRecordingSession()
     setMessages([INITIAL_MESSAGE])
     setPendingProposal(null)
     setWorkflow(null)
@@ -1337,6 +1442,19 @@ const Assistant = () => {
               <ButtonText>New chat</ButtonText>
               <ButtonIcon as={RotateCcwIcon} ml="$3" />
             </Button>
+            {recordingOn || recordedCount ? (
+              <Button
+                variant="outline"
+                action={recordingOn ? 'negative' : 'secondary'}
+                onPress={downloadRecordedSessions}
+                isDisabled={!recordedCount}
+                px="$5"
+                accessibilityLabel="Download recording"
+              >
+                <ButtonText>{`${recordingOn ? 'Recording' : 'Recorded'} (${recordedCount})`}</ButtonText>
+                <ButtonIcon as={DownloadIcon} ml="$3" />
+              </Button>
+            ) : null}
           </HStack>
         </HStack>
 
@@ -1366,6 +1484,7 @@ const Assistant = () => {
                 <>
                   {message.view === 'alerts' ? <AlertsEmbed /> : null}
                   {message.devices?.length ? <DeviceCards devices={message.devices} /> : null}
+                  {message.recordingTurnId ? <TurnFeedback turnId={message.recordingTurnId} /> : null}
                 </>
               )}
             >
@@ -1802,6 +1921,51 @@ const Assistant = () => {
                     </HStack>
                   ) : null}
                 </VStack>
+
+              <VStack space="sm" testID="assistant-recording-settings">
+                <Heading size="md">Debug recording</Heading>
+                <Text
+                  size="xs"
+                  color="$textLight600"
+                  sx={{ _dark: { color: '$textDark400' } }}
+                >
+                  Records each request with the model output and the router
+                  data it read, so the session can be downloaded and replayed
+                  as a test. Rate each answer Yes, Maybe or No. Secrets are
+                  redacted, but a recording still holds device names,
+                  addresses and anything else Ask SPR read. To replay one, put
+                  it in frontend/src/__tests__/assistant-recordings/.
+                </Text>
+                <HStack space="sm" flexWrap="wrap">
+                  <Button
+                    size="sm"
+                    variant={recordingOn ? 'solid' : 'outline'}
+                    action={recordingOn ? 'negative' : 'secondary'}
+                    onPress={toggleRecording}
+                  >
+                    <ButtonText>{recordingOn ? 'Stop recording' : 'Start recording'}</ButtonText>
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    action="secondary"
+                    onPress={downloadRecordedSessions}
+                    isDisabled={!recordedCount}
+                  >
+                    <ButtonText>{`Download ${recordedCount} recorded ${recordedCount === 1 ? 'turn' : 'turns'}`}</ButtonText>
+                    <ButtonIcon as={DownloadIcon} ml="$2" />
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    action="secondary"
+                    onPress={clearRecordedSessions}
+                    isDisabled={!recordedCount}
+                  >
+                    <ButtonText>Clear recording</ButtonText>
+                  </Button>
+                </HStack>
+              </VStack>
 
               <VStack space="xs">
                 <HStack justifyContent="space-between" flexWrap="wrap">

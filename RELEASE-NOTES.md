@@ -1,5 +1,12 @@
 # Secure Programmable Router (SPR) Release Notes
 
+## v1.3.7
+**Fixes**
+- API audit for correctness and fixes, primarily with device deletion, lock safety
+- Fix guest device timestamps, which could broke expiries
+- Update build dependencies
+- Improved assistant framework 
+
 ## v1.3.6
 **Fixes**
 - Kernel fix for CVE-2026-139281. Bump Kernel and drop ipv6 conntrack in firewall services rules

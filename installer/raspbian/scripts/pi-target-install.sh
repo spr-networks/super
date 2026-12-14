@@ -257,9 +257,17 @@ for KVER in "${SPR_KVERS[pi4]}" "${SPR_KVERS[pi5]}"; do
 done
 bash /setup-spr-boot.sh "${SPR_KVERS[pi4]}" "${SPR_KVERS[pi5]}" || exit 1
 
-# we need the pcie-32bit-dma enabled for the mediatek cards
+# pcie1-dma-pool-pi5 and rp1-dma-pool-pi5 confine DMA from the PCIe x1 port
+# and RP1 to reserved regions; the pcie1 pool is below 4GB for the mediatek cards
 # the other settings are to enable uart for the cm5
-if ! grep -q "dtoverlay=pcie-32bit-dma" /boot/firmware/config.txt; then
+grep -qx 'CONFIG_DMA_RESTRICTED_POOL=y' "/boot/config-${SPR_KVERS[pi5]}" || exit 1
+for overlay in pcie1-dma-pool-pi5 rp1-dma-pool-pi5; do
+  if [ ! -f "/boot/firmware/overlays/$overlay.dtbo" ]; then
+    echo "FATAL: the SPR kernel has no $overlay overlay" >&2
+    exit 1
+  fi
+done
+if ! grep -q "dtoverlay=pcie1-dma-pool-pi5" /boot/firmware/config.txt; then
   cat << EOF >> /boot/firmware/config.txt
 [pi5]
 dtparam=pciex1
@@ -268,7 +276,8 @@ dtparam=uart0=on
 dtoverlay=uart0
 dtparam=uart0_console
 pciex4_reset=0
-dtoverlay=pcie-32bit-dma
+dtoverlay=pcie1-dma-pool-pi5
+dtoverlay=rp1-dma-pool-pi5
 dtoverlay=pciex1-compat-pi5,no-mip
 [all]
 EOF

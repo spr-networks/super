@@ -167,8 +167,8 @@ const accessProject = (input, before, action) => {
     devices: before.devices.map(d => ids.has(deviceId(d)) ? { ...d, DeviceTags: merge(tags(d), [tag]) } : d) }
 }
 const accessTasks = ['allow', 'block'].map(action => ({
-  ...common(`tasks.access.${action}`, `${action === 'allow' ? 'Allow' : 'Block'} one service between devices`,
-    `${action === 'allow' ? 'Grant' : 'Block'} only the explicitly requested protocol and port from named source devices to one named destination. Code resolves addresses and preserves other permissions. Ask for missing protocol/port; never substitute all traffic. This changes configuration, not a measured application result.`,
+  ...common(`tasks.access.${action}`, `${action === 'allow' ? 'Allow' : 'Block'} one local LAN service between devices`,
+    `${action === 'allow' ? 'Grant' : 'Block'} LAN-to-LAN service access (such as SMB/445 file sharing, printing, NAS, HTTP, SSH) for only the explicitly requested protocol and port from named local source devices to one named local destination device. Use this instead of port forwarding for local device-to-device access. Code resolves addresses and preserves other permissions. Ask for missing protocol/port; never substitute all traffic. This changes configuration, not a measured application result.`,
     object({ sources: deviceRefs(), destination: deviceRef(), protocol: enumValue(['tcp', 'udp']), port: portSchema() }, ['sources', 'destination', 'protocol', 'port']), ['Firewall > Firewall']),
   relatedDomains: ['firewall', 'network', 'devices'], snapshot: accessSnapshot,
   project: (input, before) => accessProject(input, before, action),

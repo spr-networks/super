@@ -447,3 +447,29 @@ func TestNoteMeshStationConnect(t *testing.T) {
 		}
 	}
 }
+
+func TestMeshMACsecCorruptStateFailsClosed(t *testing.T) {
+	stubMeshMACsec(t)
+	loadMeshMACsecState()
+	if s := meshMACsecSnapshot(); s.Role != "" || s.Strict {
+		t.Fatalf("missing state file should leave state empty: %+v", s)
+	}
+
+	if err := os.WriteFile(MeshMACsecStateFile, []byte(`{"Role":"main","Strict":tr`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	loadMeshMACsecState()
+	s := meshMACsecSnapshot()
+	if s.Role != "main" || !s.Strict {
+		t.Fatalf("corrupt state file must keep enforcement on: %+v", s)
+	}
+	if err := meshMACsecCheckDHCP(s, "aa:00:00:00:00:09", "", "eth1", true, testAPIfaces); err == nil {
+		t.Fatal("plaintext wifi over the backhaul accepted with an unreadable state file")
+	}
+
+	meshMACsecFetch = func() (MeshMACsecState, error) { return MeshMACsecState{Role: "main"}, nil }
+	meshMACsecPollOnce()
+	if s := meshMACsecSnapshot(); s.Strict {
+		t.Fatalf("meshd state should replace the fail-closed state: %+v", s)
+	}
+}

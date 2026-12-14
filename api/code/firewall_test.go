@@ -2120,7 +2120,6 @@ func TestEstablishDeviceSkipsDisabled(t *testing.T) {
 	defer teardownFirewallTest(t)
 
 	iface := "eth0"
-	groups := []GroupEntry{}
 
 	enabled := DeviceEntry{
 		MAC: "aa:00:00:00:00:01", RecentIP: "192.168.9.10",
@@ -2132,9 +2131,12 @@ func TestEstablishDeviceSkipsDisabled(t *testing.T) {
 		DeviceDisabled: true,
 	}
 	devices := map[string]DeviceEntry{enabled.MAC: enabled, disabled.MAC: disabled}
+	Devicesmtx.Lock()
+	saveDevicesJson(devices)
+	Devicesmtx.Unlock()
 
-	establishDevice(devices, groups, enabled, iface, "", "192.168.9.8/30", "192.168.9.9")
-	establishDevice(devices, groups, disabled, iface, "", "192.168.9.12/30", "192.168.9.13")
+	establishDevice(enabled, iface, "", "192.168.9.8/30", "192.168.9.9")
+	establishDevice(disabled, iface, "", "192.168.9.12/30", "192.168.9.13")
 
 	if GetMACVerdictElement("inet", "filter", "ethernet_filter",
 		enabled.RecentIP, iface, enabled.MAC, "return") != nil {
@@ -2147,10 +2149,65 @@ func TestEstablishDeviceSkipsDisabled(t *testing.T) {
 
 	// re-establishing a now-disabled device must remove its stale entry
 	addVerdictMac(disabled.RecentIP, disabled.MAC, iface, "ethernet_filter", "return")
-	establishDevice(devices, groups, disabled, iface, iface, "192.168.9.12/30", "192.168.9.13")
+	establishDevice(disabled, iface, iface, "192.168.9.12/30", "192.168.9.13")
 	if GetMACVerdictElement("inet", "filter", "ethernet_filter",
 		disabled.RecentIP, iface, disabled.MAC, "return") == nil {
 		t.Error("disabled device entry should be flushed on re-establish")
+	}
+}
+
+func TestEstablishDeviceRechecksCurrentDevices(t *testing.T) {
+	setupFirewallTest(t)
+	defer teardownFirewallTest(t)
+
+	iface := "eth0"
+
+	deleted := DeviceEntry{
+		MAC: "aa:00:00:00:00:03", RecentIP: "192.168.9.22",
+		Name: "deleted", Groups: []string{}, Policies: []string{"wan", "dns"},
+	}
+	disabledSince := DeviceEntry{
+		MAC: "aa:00:00:00:00:04", RecentIP: "192.168.9.26",
+		Name: "disabled-since", Groups: []string{}, Policies: []string{"wan", "dns"},
+	}
+	stillEnabled := DeviceEntry{
+		MAC: "aa:00:00:00:00:05", RecentIP: "192.168.9.30",
+		Name: "still-enabled", Groups: []string{}, Policies: []string{"wan", "dns"},
+	}
+
+	nowDisabled := disabledSince
+	nowDisabled.DeviceDisabled = true
+	nowDisabled.Policies = []string{"wan", "dns", "disabled"}
+
+	Devicesmtx.Lock()
+	saveDevicesJson(map[string]DeviceEntry{
+		nowDisabled.MAC:  nowDisabled,
+		stillEnabled.MAC: stillEnabled,
+	})
+	Devicesmtx.Unlock()
+
+	establishDevice(deleted, iface, "", "192.168.9.20/30", "192.168.9.21")
+	establishDevice(disabledSince, iface, "", "192.168.9.24/30", "192.168.9.25")
+	establishDevice(stillEnabled, iface, "", "192.168.9.28/30", "192.168.9.29")
+
+	for _, dev := range []DeviceEntry{deleted, disabledSince} {
+		if GetMACVerdictElement("inet", "filter", "ethernet_filter",
+			dev.RecentIP, iface, dev.MAC, "return") == nil {
+			t.Errorf("%s must not be added to ethernet_filter", dev.Name)
+		}
+		if GetIPIfaceVerdictElement("inet", "filter", "internet_access",
+			dev.RecentIP, iface, "accept") == nil {
+			t.Errorf("%s must not be added to internet_access", dev.Name)
+		}
+	}
+
+	if err := GetMACVerdictElement("inet", "filter", "ethernet_filter",
+		stillEnabled.RecentIP, iface, stillEnabled.MAC, "return"); err != nil {
+		t.Errorf("still-enabled device missing from ethernet_filter: %v", err)
+	}
+	if err := GetIPIfaceVerdictElement("inet", "filter", "internet_access",
+		stillEnabled.RecentIP, iface, "accept"); err != nil {
+		t.Errorf("still-enabled device missing from internet_access: %v", err)
 	}
 }
 
