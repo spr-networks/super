@@ -14,6 +14,14 @@ func TestAppendComposeCommandArgsDisablesPullAndBuildForUp(t *testing.T) {
 	}
 }
 
+func TestAppendComposeCommandArgsSplitsFlags(t *testing.T) {
+	got := appendComposeCommandArgs([]string{"-f", "plugin.yml", "up"}, "up", "--no-start --no-recreate", "")
+	want := []string{"-f", "plugin.yml", "up", "--no-start", "--no-recreate", "--pull", "never", "--no-build"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("appendComposeCommandArgs() = %v, want %v", got, want)
+	}
+}
+
 func TestAppendComposeCommandArgsLeavesPullUnchanged(t *testing.T) {
 	got := appendComposeCommandArgs([]string{"-f", "docker-compose.yml", "pull"}, "pull", "", "api")
 	want := []string{"-f", "docker-compose.yml", "pull", "api"}

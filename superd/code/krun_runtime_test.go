@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -456,5 +457,58 @@ func TestSPRUpdateContinuesWhenKrunRuntimeUpdateFails(t *testing.T) {
 	}
 	if !pulled || !krunAttempted {
 		t.Fatalf("pulled = %t, krun attempted = %t", pulled, krunAttempted)
+	}
+}
+
+func TestPluginUpdateCreatesNetworksAfterPull(t *testing.T) {
+	oldPull := pullVerifiedUpdateForRequest
+	oldCreate := createComposeNetworksForRequest
+	t.Cleanup(func() {
+		pullVerifiedUpdateForRequest = oldPull
+		createComposeNetworksForRequest = oldCreate
+	})
+	events := []string{}
+	pullVerifiedUpdateForRequest = func(compose, target string) (int, error) {
+		events = append(events, "pull "+compose)
+		return http.StatusOK, nil
+	}
+	createComposeNetworksForRequest = func(compose, target string) error {
+		events = append(events, "create "+compose)
+		return nil
+	}
+
+	compose := "plugins/user/spr-test/docker-compose-kvm.yml"
+	recorder := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodPut, "http://localhost/update?compose_file="+compose, nil)
+	update(recorder, request)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("plugin update status = %d, body = %q", recorder.Code, recorder.Body.String())
+	}
+	want := []string{"pull " + compose, "create " + compose}
+	if !reflect.DeepEqual(events, want) {
+		t.Fatalf("plugin update = %v, want %v", events, want)
+	}
+}
+
+func TestPluginUpdateSkipsNetworksWhenPullFails(t *testing.T) {
+	oldPull := pullVerifiedUpdateForRequest
+	oldCreate := createComposeNetworksForRequest
+	t.Cleanup(func() {
+		pullVerifiedUpdateForRequest = oldPull
+		createComposeNetworksForRequest = oldCreate
+	})
+	pullVerifiedUpdateForRequest = func(compose, target string) (int, error) {
+		return http.StatusBadRequest, errors.New("unverified image")
+	}
+	createComposeNetworksForRequest = func(compose, target string) error {
+		t.Fatal("networks created after a failed pull")
+		return nil
+	}
+
+	recorder := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodPut, "http://localhost/update?compose_file=plugins/user/spr-test/docker-compose.yml", nil)
+	update(recorder, request)
+	if recorder.Code != http.StatusBadRequest {
+		t.Fatalf("plugin update status = %d, want %d", recorder.Code, http.StatusBadRequest)
 	}
 }

@@ -207,6 +207,65 @@ func TestSecurePluginContainerInterfaceUsesXDPForDefaultRuntime(t *testing.T) {
 	}
 }
 
+func TestPluginStartCreatesMissingBridgeBeforeSecuringIt(t *testing.T) {
+	originalExists := pluginBridgeExists
+	originalCreate := createPluginNetworks
+	originalXDP := runPluginDHCPXDPCommand
+	originalQuarantine := quarantinePluginDHCPInterface
+	t.Cleanup(func() {
+		pluginBridgeExists = originalExists
+		createPluginNetworks = originalCreate
+		runPluginDHCPXDPCommand = originalXDP
+		quarantinePluginDHCPInterface = originalQuarantine
+	})
+
+	events := []string{}
+	bridge := false
+	pluginBridgeExists = func(iface string) bool { return bridge }
+	createPluginNetworks = func(compose string) bool {
+		events = append(events, "create "+compose)
+		bridge = true
+		return true
+	}
+	quarantinePluginDHCPInterface = func(iface string) error {
+		events = append(events, "quarantine "+iface)
+		return nil
+	}
+	runPluginDHCPXDPCommand = func(args ...string) ([]byte, error) {
+		events = append(events, strings.Join(args, " "))
+		if args[0] == "status" {
+			return nil, errors.New("not attached")
+		}
+		return nil, errors.New("stop")
+	}
+
+	plugin := PluginConfig{
+		Name:            "test-plugin",
+		Runtime:         pluginRuntimeKVM,
+		ComposeFilePath: "plugins/user/spr-test/docker-compose-kvm.yml",
+		NetworkCapabilities: NetworkCapabilities{
+			Interface: "spr-test",
+			DeviceMAC: "02:53:50:52:4b:01",
+		},
+	}
+	preparePluginNetworkCapabilities(plugin)
+	want := []string{
+		"create plugins/user/spr-test/docker-compose-kvm.yml",
+		"quarantine spr-test",
+		"status spr-test",
+		"load -m skb spr-test /code/filter_dhcp_mismatch.o",
+	}
+	if strings.Join(events, "|") != strings.Join(want, "|") {
+		t.Fatalf("missing bridge order = %v, want %v", events, want)
+	}
+
+	events = nil
+	preparePluginNetworkCapabilities(plugin)
+	if len(events) == 0 || strings.HasPrefix(events[0], "create") {
+		t.Fatalf("existing bridge was created again: %v", events)
+	}
+}
+
 func TestNewPluginDeviceType(t *testing.T) {
 	dev := newPluginDevice(
 		PluginConfig{Name: "test-plugin"},
