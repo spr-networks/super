@@ -1187,7 +1187,25 @@ func preparePluginNetworkCapabilities(plugin PluginConfig) error {
 		!pluginUsesDeviceNetwork(plugin) {
 		return nil
 	}
+	ensurePluginBridge(plugin)
 	return preparePluginDeviceNetworkCapabilities(plugin)
+}
+
+var pluginBridgeExists = func(iface string) bool {
+	_, err := net.InterfaceByName(iface)
+	return err == nil
+}
+
+var createPluginNetworks = updateExtension
+
+func ensurePluginBridge(plugin PluginConfig) {
+	if plugin.ComposeFilePath == "" ||
+		pluginBridgeExists(plugin.NetworkCapabilities.Interface) {
+		return
+	}
+	if !createPluginNetworks(plugin.ComposeFilePath) {
+		fmt.Printf("Warning: Failed to create network for plugin %s\n", plugin.Name)
+	}
 }
 
 func runPluginStartWithNetworkPreparer(

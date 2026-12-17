@@ -65,9 +65,7 @@ var ReleaseInfoMtx sync.Mutex
 var composeCommandMtx sync.Mutex
 
 func appendComposeCommandArgs(args []string, command string, optional string, target string) []string {
-	if optional != "" {
-		args = append(args, optional)
-	}
+	args = append(args, strings.Fields(optional)...)
 	if command == "up" {
 		args = append(args, "--pull", "never", "--no-build")
 	}
@@ -443,6 +441,12 @@ func pullVerifiedUpdate(compose string, target string) (int, error) {
 }
 
 var pullVerifiedUpdateForRequest = pullVerifiedUpdate
+var createComposeNetworksForRequest = createComposeNetworks
+
+func createComposeNetworks(compose, target string) error {
+	return composeCommand(compose, target, "up", "--no-start --no-recreate", true)
+}
+
 var updateKrunRuntimeForRequest = updateKrunRuntime
 
 func update(w http.ResponseWriter, r *http.Request) {
@@ -452,6 +456,11 @@ func update(w http.ResponseWriter, r *http.Request) {
 	if status, err := pullVerifiedUpdateForRequest(compose, target); err != nil {
 		http.Error(w, err.Error(), status)
 		return
+	}
+	if compose != "" {
+		if err := createComposeNetworksForRequest(compose, target); err != nil {
+			fmt.Println("failed to create networks for " + compose + ": " + err.Error())
+		}
 	}
 	if compose == "" && target == "" {
 		if err := updateKrunRuntimeForRequest(r.Context()); err != nil {
