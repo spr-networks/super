@@ -1,5 +1,9 @@
 # Secure Programmable Router (SPR) Release Notes
 
+## v1.3.8
+**Fixes**
+- KVM Plugin startup did not create the bridge
+
 ## v1.3.7
 **Fixes**
 - API audit for correctness and fixes, primarily with device deletion, lock safety
