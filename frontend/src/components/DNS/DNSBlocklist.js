@@ -187,6 +187,10 @@ const DNSBlocklist = ({ config, ...props }) => {
       Category: 'adult'
     },
     {
+      Info: 'NetAPI adult websites',
+      URI: 'https://netapi.com/api2/netapi-adult-strict.txt'
+    },
+    {
       Info: 'HaGeZi Gambling',
       URI: 'https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/gambling-onlydomains.txt',
       Category: 'gambling'

@@ -88,6 +88,20 @@ describe('NetAPI blocklist', () => {
     expect(screen.getByText('NetAPI phishing and scam domains')).toBeTruthy()
   })
 
+  test('adult list is offered but off, also when the adult category is blocked', async () => {
+    const ADULT = 'https://netapi.com/api2/netapi-adult-strict.txt'
+    const config = await blockAPI.config()
+    expect(config.BlockLists.map((l) => l.URI)).not.toContain(ADULT)
+    const put = jest.spyOn(blockAPI, 'putBlocklist')
+    await setup()
+
+    expect(screen.getByText('NetAPI adult websites')).toBeTruthy()
+    fireEvent.press(screen.getByLabelText('adult'))
+
+    await waitFor(() => expect(put).toHaveBeenCalled())
+    expect(put.mock.calls.map(([item]) => item.URI)).not.toContain(ADULT)
+  })
+
   test('blocking the malware category does not turn it on', async () => {
     const put = jest.spyOn(blockAPI, 'putBlocklist')
     await setup()
