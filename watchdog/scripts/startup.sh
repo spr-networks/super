@@ -7,5 +7,5 @@ watchdog-timeout = 15
 EOF
 fi
 
-watchdog -F -c /configs/watchdog/watchdog.conf
+exec watchdog -F -c /configs/watchdog/watchdog.conf
 
