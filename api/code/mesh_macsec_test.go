@@ -437,11 +437,13 @@ func TestNoteMeshStationConnect(t *testing.T) {
 		{"node reporting no router", meshLinkBridge, "", "192.168.2.10:5000", meshLinkBridge},
 		{"joins a node with no secured link", meshLinkBridge, "192.168.2.18", "192.168.2.18:5000", ""},
 		{"joins the main router's AP", meshLinkBridge, "", "@", ""},
+		{"joins the main router's AP from downlink", "eth1", "", "@", ""},
+		{"roams between main router AP bands", "wlan1.4098", "", "@", ""},
 		{"main router AP keeps its VLAN", "wlan0.4096", "", "@", "wlan0.4096"},
 	} {
 		recent := map[string]string{sta: c.before}
 		swapRecentDHCPIface(t, recent)
-		noteMeshStationConnect("AA:BB:CC:00:00:01", c.router, c.remote)
+		noteMeshStationConnect("AA:BB:CC:00:00:01", "wlan0.4096", c.router, c.remote)
 		if recent[sta] != c.want {
 			t.Errorf("%s: %q, want %q", c.name, recent[sta], c.want)
 		}
