@@ -225,11 +225,11 @@ func (s MeshMACsecState) securedLinkKey() string {
 	return strings.Join(keys, ",")
 }
 
-func noteMeshStationConnect(mac string, router string, remoteAddr string) {
+func noteMeshStationConnect(mac string, iface string, router string, remoteAddr string) {
 	mac, ok := normalizeMeshMAC(mac)
 	state := meshMACsecSnapshot()
 	host, _, _ := net.SplitHostPort(remoteAddr)
-	if !ok || state.Role != "main" || host != router {
+	if !ok || isLeafRouter() || (router != "" && state.Role != "main") || host != router {
 		return
 	}
 	link, _ := state.pinnedLink("", router)
@@ -237,7 +237,7 @@ func noteMeshStationConnect(mac string, router string, remoteAddr string) {
 	defer FWmtx.Unlock()
 	if link.Secured && link.Interface != "" {
 		RecentDHCPIface[mac] = link.Interface
-	} else if state.isLinkIface(RecentDHCPIface[mac]) {
+	} else if (router == "" && PluginDeviceLinks[mac] == "" && RecentDHCPIface[mac] != iface) || (router != "" && state.isLinkIface(RecentDHCPIface[mac])) {
 		delete(RecentDHCPIface, mac)
 	}
 }

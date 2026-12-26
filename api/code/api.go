@@ -2808,7 +2808,7 @@ func reportPSKAuthSuccess(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "guest access denied", http.StatusForbidden)
 		return
 	}
-	go noteMeshStationConnect(pska.MAC, pska.Router, r.RemoteAddr)
+	go noteMeshStationConnect(pska.MAC, pska.Iface, pska.Router, r.RemoteAddr)
 
 	if exists && !guest_wifi {
 		var foundPSK = false
